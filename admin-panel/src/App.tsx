@@ -1,0 +1,1387 @@
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { getSupabaseClient, isSupabaseConfigured } from './lib/supabase';
+import type {
+  AdminSection,
+  ClassReservation,
+  GymClass,
+  Membership,
+  MembershipPlan,
+  MobilePaymentSettings,
+  Profile,
+} from './types';
+import './App.css';
+
+const navigation: { id: AdminSection; label: string; short: string }[] = [
+  { id: 'overview', label: 'Resumen', short: 'RS' },
+  { id: 'plans', label: 'Planes', short: 'PL' },
+  { id: 'payment', label: 'Pago móvil', short: 'PM' },
+  { id: 'members', label: 'Socios', short: 'SO' },
+  { id: 'memberships', label: 'Membresías', short: 'MB' },
+  { id: 'classes', label: 'Clases', short: 'CL' },
+  { id: 'reservations', label: 'Reservas', short: 'RV' },
+];
+
+const sectionInfo: Record<AdminSection, { title: string; description: string }> = {
+  overview: {
+    title: 'Resumen',
+    description: 'Una vista rápida de la información conectada a Stargym.',
+  },
+  plans: {
+    title: 'Planes',
+    description: 'Crea, edita y publica las membresías que se muestran en la app.',
+  },
+  payment: {
+    title: 'Pago móvil',
+    description: 'Administra los datos receptores y la tasa BCV usada por la app.',
+  },
+  members: {
+    title: 'Socios',
+    description: 'Consulta los perfiles registrados en Stargym.',
+  },
+  memberships: {
+    title: 'Membresías',
+    description: 'Asigna planes y actualiza el estado de cada membresía.',
+  },
+  classes: {
+    title: 'Clases',
+    description: 'Programa clases y controla su disponibilidad.',
+  },
+  reservations: {
+    title: 'Reservas',
+    description: 'Consulta las reservas y actualiza su estado.',
+  },
+};
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'Ocurrió un error inesperado.';
+}
+
+function formatDate(value: string | null) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : new Intl.DateTimeFormat('es-VE', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date);
+}
+
+function toLocalDateTimeInput(value: string | Date) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return localDate.toISOString().slice(0, 16);
+}
+
+function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [section, setSection] = useState<AdminSection>('overview');
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    let active = true;
+    const client = getSupabaseClient();
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession);
+      setProfile(null);
+      setProfileLoading(Boolean(nextSession));
+      setProfileError('');
+      setAuthError('');
+      setAuthLoading(false);
+    });
+
+    const restoreSession = async () => {
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (error) throw error;
+        if (active) {
+          setProfileLoading(Boolean(data.session));
+          setProfile(null);
+          setProfileError('');
+          setSession(data.session);
+        }
+      } catch (error) {
+        if (active) setAuthError(errorText(error));
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+
+    void restoreSession();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+
+    let active = true;
+
+    const loadProfile = async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .from('profiles')
+          .select('id, full_name, role, created_at')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        if (error) throw error;
+        if (active) setProfile((data as Profile | null) ?? null);
+      } catch (error) {
+        if (active) setProfileError(errorText(error));
+      } finally {
+        if (active) setProfileLoading(false);
+      }
+    };
+
+    void loadProfile();
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  const signOut = async () => {
+    try {
+      const { error } = await getSupabaseClient().auth.signOut();
+      if (error) throw error;
+    } catch (error) {
+      setAuthError(errorText(error));
+    }
+  };
+
+  if (!isSupabaseConfigured) {
+    return (
+      <GateScreen
+        eyebrow="CONFIGURACIÓN"
+        title="Conecta Stargym"
+        description="Crea admin-panel/.env.local con la URL de tu proyecto Supabase y su publishable key."
+        detail="Usa VITE_SUPABASE_URL y VITE_SUPABASE_PUBLISHABLE_KEY. No coloques una service_role key en esta app."
+      />
+    );
+  }
+
+  if (authLoading) {
+    return <GateScreen eyebrow="STARGYM ADMIN" title="Cargando sesión…" />;
+  }
+
+  if (!session) {
+    return <SignInScreen initialError={authError} />;
+  }
+
+  if (profileLoading) {
+    return <GateScreen eyebrow="STARGYM ADMIN" title="Verificando permisos…" />;
+  }
+
+  if (profileError) {
+    return (
+      <GateScreen
+        eyebrow="ACCESO NO DISPONIBLE"
+        title="No se pudo validar tu perfil"
+        description={profileError}
+        action={<button className="button button-secondary" onClick={signOut}>Cerrar sesión</button>}
+      />
+    );
+  }
+
+  if (profile?.role !== 'admin') {
+    return (
+      <GateScreen
+        eyebrow="ACCESO RESTRINGIDO"
+        title="Esta cuenta no es administradora"
+        description="Pide que un administrador autorizado te asigne el rol desde el SQL Editor de Supabase."
+        detail={session.user.email ?? ''}
+        action={<button className="button button-secondary" onClick={signOut}>Cerrar sesión</button>}
+      />
+    );
+  }
+
+  return (
+    <AdminShell
+      section={section}
+      setSection={setSection}
+      profile={profile}
+      email={session.user.email ?? ''}
+      onSignOut={signOut}
+    >
+      {section === 'overview' && <OverviewPage />}
+      {section === 'plans' && <PlansPage />}
+      {section === 'payment' && <PaymentSettingsPage />}
+      {section === 'members' && <MembersPage />}
+      {section === 'memberships' && <MembershipsPage session={session} />}
+      {section === 'classes' && <ClassesPage />}
+      {section === 'reservations' && <ReservationsPage />}
+    </AdminShell>
+  );
+}
+
+function GateScreen({
+  eyebrow,
+  title,
+  description,
+  detail,
+  action,
+}: {
+  eyebrow: string;
+  title: string;
+  description?: string;
+  detail?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <main className="gate-screen">
+      <section className="gate-card">
+        <BrandMark />
+        <p className="eyebrow">{eyebrow}</p>
+        <h1>{title}</h1>
+        {description && <p className="muted-copy">{description}</p>}
+        {detail && <p className="gate-detail">{detail}</p>}
+        {action}
+      </section>
+    </main>
+  );
+}
+
+function BrandMark() {
+  return (
+    <div className="brand-lockup">
+      <span className="brand-symbol">S</span>
+      <span>STARGYM</span>
+    </div>
+  );
+}
+
+function SignInScreen({ initialError }: { initialError: string }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(initialError);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setIsSubmitting(true);
+
+    try {
+      const { error } = await getSupabaseClient().auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) throw error;
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <main className="gate-screen">
+      <section className="gate-card sign-in-card">
+        <BrandMark />
+        <p className="eyebrow">PANEL DE ADMINISTRACIÓN</p>
+        <h1>Bienvenido</h1>
+        <p className="muted-copy">Inicia sesión con tu cuenta administradora de Stargym.</p>
+        <form className="form-stack" onSubmit={signIn}>
+          <label className="field">
+            <span>Correo electrónico</span>
+            <input
+              autoComplete="email"
+              onChange={(event) => setEmail(event.target.value)}
+              required
+              type="email"
+              value={email}
+            />
+          </label>
+          <label className="field">
+            <span>Contraseña</span>
+            <input
+              autoComplete="current-password"
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              type="password"
+              value={password}
+            />
+          </label>
+          {error && <ErrorBanner message={error} />}
+          <button className="button button-primary" disabled={isSubmitting} type="submit">
+            {isSubmitting ? 'Conectando…' : 'Iniciar sesión'}
+          </button>
+        </form>
+        <p className="security-note">Acceso protegido por Supabase Auth y políticas RLS.</p>
+      </section>
+    </main>
+  );
+}
+
+function AdminShell({
+  section,
+  setSection,
+  profile,
+  email,
+  onSignOut,
+  children,
+}: {
+  section: AdminSection;
+  setSection: (section: AdminSection) => void;
+  profile: Profile;
+  email: string;
+  onSignOut: () => void;
+  children: ReactNode;
+}) {
+  const info = sectionInfo[section];
+
+  return (
+    <div className="admin-layout">
+      <aside className="sidebar">
+        <BrandMark />
+        <p className="sidebar-label">ADMINISTRACIÓN</p>
+        <nav className="sidebar-nav" aria-label="Secciones de administración">
+          {navigation.map((item) => (
+            <button
+              aria-current={section === item.id ? 'page' : undefined}
+              className={`nav-item ${section === item.id ? 'nav-item-active' : ''}`}
+              key={item.id}
+              onClick={() => setSection(item.id)}
+              type="button"
+            >
+              <span className="nav-short">{item.short}</span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-account">
+          <div className="avatar">{(profile.full_name || email || 'A').slice(0, 1).toUpperCase()}</div>
+          <div className="account-copy">
+            <strong>{profile.full_name || 'Administrador'}</strong>
+            <span>{email}</span>
+          </div>
+          <button className="icon-button" onClick={onSignOut} title="Cerrar sesión" type="button">
+            Salir
+          </button>
+        </div>
+      </aside>
+
+      <main className="admin-main">
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">STARGYM · PANEL ADMIN</p>
+            <h1>{info.title}</h1>
+            <p className="muted-copy">{info.description}</p>
+          </div>
+          <div className="topbar-status"><span /> Backend conectado</div>
+        </header>
+        <section className="page-content">{children}</section>
+      </main>
+    </div>
+  );
+}
+
+function PageIntro({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+  return (
+    <div className="page-intro">
+      <div>
+        <h2>{title}</h2>
+        <p>{description}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function ErrorBanner({ message }: { message: string }) {
+  return <div className="error-banner" role="alert">{message}</div>;
+}
+
+function Notice({ children }: { children: ReactNode }) {
+  return <div className="success-banner" role="status">{children}</div>;
+}
+
+function LoadingState({ label = 'Cargando datos…' }: { label?: string }) {
+  return <div className="empty-state"><span className="spinner" />{label}</div>;
+}
+
+function EmptyState({ children }: { children: ReactNode }) {
+  return <div className="empty-state">{children}</div>;
+}
+
+function OverviewPage() {
+  const [counts, setCounts] = useState({ members: 0, plans: 0, memberships: 0, classes: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const loadCounts = async () => {
+      try {
+        const client = getSupabaseClient();
+        const results = await Promise.all([
+          client.from('profiles').select('id', { count: 'exact', head: true }),
+          client.from('membership_plans').select('id', { count: 'exact', head: true }),
+          client.from('memberships').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+          client.from('classes').select('id', { count: 'exact', head: true }).eq('is_active', true),
+        ]);
+        const failed = results.find((result) => result.error);
+        if (failed?.error) throw failed.error;
+        if (active) {
+          setCounts({
+            members: results[0].count ?? 0,
+            plans: results[1].count ?? 0,
+            memberships: results[2].count ?? 0,
+            classes: results[3].count ?? 0,
+          });
+        }
+      } catch (error) {
+        if (active) setError(errorText(error));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void loadCounts();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <>
+      <div className="welcome-panel">
+        <div>
+          <span className="welcome-pill">GESTIÓN CENTRALIZADA</span>
+          <h2>Tu gimnasio, bajo control.</h2>
+          <p>Administra desde aquí los datos que la app móvil comparte con Supabase.</p>
+        </div>
+        <div className="welcome-mark">SG</div>
+      </div>
+      {error && <ErrorBanner message={error} />}
+      {loading ? (
+        <LoadingState />
+      ) : (
+        <div className="stats-grid">
+          <StatCard label="Socios registrados" value={counts.members} detail="Perfiles en Supabase" />
+          <StatCard label="Planes" value={counts.plans} detail="Planes guardados" />
+          <StatCard label="Membresías activas" value={counts.memberships} detail="Estado activo" />
+          <StatCard label="Clases disponibles" value={counts.classes} detail="Clases activas" />
+        </div>
+      )}
+      <div className="info-panel">
+        <span className="info-mark">i</span>
+        <p>Los cambios se guardan en la misma base de datos que usa Stargym. Las pantallas móviles de clases todavía muestran datos de demostración hasta conectarlas a estas tablas.</p>
+      </div>
+    </>
+  );
+}
+
+function StatCard({ label, value, detail }: { label: string; value: number; detail: string }) {
+  return (
+    <article className="stat-card">
+      <span className="stat-label">{label}</span>
+      <strong>{value}</strong>
+      <span className="stat-detail">{detail}</span>
+    </article>
+  );
+}
+
+type PlanDraft = {
+  id: string;
+  name: string;
+  description: string;
+  price: string;
+  billing_period: string;
+  benefits: string;
+  is_active: boolean;
+  is_sample: boolean;
+  sort_order: string;
+};
+
+const emptyPlan: PlanDraft = {
+  id: '',
+  name: '',
+  description: '',
+  price: '',
+  billing_period: 'month',
+  benefits: '',
+  is_active: true,
+  is_sample: false,
+  sort_order: '0',
+};
+
+function PlansPage() {
+  const [plans, setPlans] = useState<MembershipPlan[]>([]);
+  const [draft, setDraft] = useState<PlanDraft>(emptyPlan);
+  const [editing, setEditing] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadPlans = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('membership_plans')
+        .select('*')
+        .order('sort_order', { ascending: true });
+      if (error) throw error;
+      setError('');
+      setPlans((data ?? []) as MembershipPlan[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPlans();
+  }, [loadPlans, reloadKey]);
+
+  const startNew = () => {
+    setDraft(emptyPlan);
+    setEditing(false);
+    setShowForm(true);
+    setNotice('');
+  };
+
+  const startEdit = (plan: MembershipPlan) => {
+    setDraft({
+      id: plan.id,
+      name: plan.name,
+      description: plan.description,
+      price: String(plan.price),
+      billing_period: plan.billing_period,
+      benefits: plan.benefits.join('\n'),
+      is_active: plan.is_active,
+      is_sample: plan.is_sample,
+      sort_order: String(plan.sort_order),
+    });
+    setEditing(true);
+    setShowForm(true);
+    setNotice('');
+  };
+
+  const savePlan = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        id: draft.id.trim(),
+        name: draft.name.trim(),
+        description: draft.description.trim(),
+        price: Number(draft.price),
+        currency: 'USD',
+        billing_period: draft.billing_period,
+        benefits: draft.benefits.split('\n').map((item) => item.trim()).filter(Boolean),
+        is_active: draft.is_active,
+        is_sample: draft.is_sample,
+        sort_order: Number(draft.sort_order) || 0,
+      };
+      const { error } = await getSupabaseClient()
+        .from('membership_plans')
+        .upsert(payload, { onConflict: 'id' });
+      if (error) throw error;
+      setNotice(editing ? 'Plan actualizado.' : 'Plan creado.');
+      setShowForm(false);
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const togglePlan = async (plan: MembershipPlan) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('membership_plans')
+        .update({ is_active: !plan.is_active })
+        .eq('id', plan.id);
+      if (error) throw error;
+      setNotice(plan.is_active ? 'Plan desactivado.' : 'Plan activado.');
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  return (
+    <>
+      <PageIntro
+        title="Planes publicados"
+        description="Los planes deben estar activos y no ser de muestra para mostrarse a los socios."
+        action={<button className="button button-primary" onClick={startNew} type="button">＋ Nuevo plan</button>}
+      />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <form className="editor-card" onSubmit={savePlan}>
+          <div className="editor-heading">
+            <h3>{editing ? 'Editar plan' : 'Crear plan'}</h3>
+            <button className="text-button" onClick={() => setShowForm(false)} type="button">Cancelar</button>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              <span>ID único</span>
+              <input disabled={editing} onChange={(event) => setDraft({ ...draft, id: event.target.value })} required value={draft.id} />
+            </label>
+            <label className="field">
+              <span>Nombre</span>
+              <input onChange={(event) => setDraft({ ...draft, name: event.target.value })} required value={draft.name} />
+            </label>
+            <label className="field">
+              <span>Precio (USD)</span>
+              <input min="0" onChange={(event) => setDraft({ ...draft, price: event.target.value })} required step="0.01" type="number" value={draft.price} />
+            </label>
+            <label className="field">
+              <span>Periodo</span>
+              <select onChange={(event) => setDraft({ ...draft, billing_period: event.target.value })} value={draft.billing_period}>
+                <option value="month">Mensual</option>
+                <option value="year">Anual</option>
+              </select>
+            </label>
+            <label className="field field-wide">
+              <span>Descripción</span>
+              <input onChange={(event) => setDraft({ ...draft, description: event.target.value })} value={draft.description} />
+            </label>
+            <label className="field field-wide">
+              <span>Beneficios (uno por línea)</span>
+              <textarea onChange={(event) => setDraft({ ...draft, benefits: event.target.value })} rows={3} value={draft.benefits} />
+            </label>
+            <label className="field">
+              <span>Orden de aparición</span>
+              <input onChange={(event) => setDraft({ ...draft, sort_order: event.target.value })} step="1" type="number" value={draft.sort_order} />
+            </label>
+            <label className="check-field">
+              <input checked={draft.is_active} onChange={(event) => setDraft({ ...draft, is_active: event.target.checked })} type="checkbox" />
+              <span>Activo</span>
+            </label>
+            <label className="check-field">
+              <input checked={draft.is_sample} onChange={(event) => setDraft({ ...draft, is_sample: event.target.checked })} type="checkbox" />
+              <span>Es un plan de muestra</span>
+            </label>
+          </div>
+          <button className="button button-primary" disabled={saving} type="submit">{saving ? 'Guardando…' : 'Guardar plan'}</button>
+        </form>
+      )}
+      {loading ? <LoadingState /> : plans.length === 0 ? <EmptyState>Aún no hay planes en la base de datos.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Plan</th><th>Precio</th><th>Estado</th><th>Visibilidad</th><th /></tr></thead>
+              <tbody>
+                {plans.map((plan) => (
+                  <tr key={plan.id}>
+                    <td><strong>{plan.name}</strong><span className="cell-subtitle">{plan.id} · {plan.billing_period === 'year' ? 'Anual' : 'Mensual'}</span></td>
+                    <td>{plan.currency} {Number(plan.price).toFixed(2)}</td>
+                    <td><StatusPill value={plan.is_active ? 'Activo' : 'Inactivo'} positive={plan.is_active} /></td>
+                    <td><StatusPill value={plan.is_sample ? 'Muestra' : 'Publicado'} positive={!plan.is_sample} /></td>
+                    <td className="row-actions">
+                      <button className="text-button" onClick={() => startEdit(plan)} type="button">Editar</button>
+                      <button className="text-button" onClick={() => void togglePlan(plan)} type="button">{plan.is_active ? 'Desactivar' : 'Activar'}</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function StatusPill({ value, positive = false }: { value: string; positive?: boolean }) {
+  return <span className={`status-pill ${positive ? 'status-positive' : 'status-neutral'}`}>{value}</span>;
+}
+
+type PaymentDraft = Omit<MobilePaymentSettings, 'id' | 'usd_to_ves_rate'> & {
+  usd_to_ves_rate: string;
+};
+
+const emptyPayment: PaymentDraft = {
+  bank_name: '',
+  bank_code: '',
+  account_holder: '',
+  phone_number: '',
+  identity_number: '',
+  instructions: '',
+  is_active: true,
+  usd_to_ves_rate: '',
+};
+
+function PaymentSettingsPage() {
+  const [draft, setDraft] = useState<PaymentDraft>(emptyPayment);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const loadSettings = async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .from('mobile_payment_settings')
+          .select('*')
+          .eq('id', 1)
+          .maybeSingle();
+        if (error) throw error;
+        if (active && data) {
+          const settings = data as MobilePaymentSettings;
+          setDraft({
+            bank_name: settings.bank_name,
+            bank_code: settings.bank_code,
+            account_holder: settings.account_holder,
+            phone_number: settings.phone_number,
+            identity_number: settings.identity_number,
+            instructions: settings.instructions,
+            is_active: settings.is_active,
+            usd_to_ves_rate: settings.usd_to_ves_rate == null ? '' : String(settings.usd_to_ves_rate),
+          });
+        }
+      } catch (error) {
+        if (active) setError(errorText(error));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void loadSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const rate = draft.usd_to_ves_rate.trim();
+      const payload = {
+        id: 1,
+        ...draft,
+        usd_to_ves_rate: rate ? Number(rate) : null,
+      };
+      const { error } = await getSupabaseClient()
+        .from('mobile_payment_settings')
+        .upsert(payload, { onConflict: 'id' });
+      if (error) throw error;
+      setNotice('Datos de Pago Móvil guardados.');
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) return <LoadingState />;
+
+  return (
+    <>
+      <PageIntro title="Datos receptores" description="Esta información se comparte con los socios en el apartado de pago." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      <form className="editor-card" onSubmit={saveSettings}>
+        <div className="form-grid">
+          <label className="field">
+            <span>Banco</span>
+            <input onChange={(event) => setDraft({ ...draft, bank_name: event.target.value })} required value={draft.bank_name} />
+          </label>
+          <label className="field">
+            <span>Código bancario</span>
+            <input onChange={(event) => setDraft({ ...draft, bank_code: event.target.value })} required value={draft.bank_code} />
+          </label>
+          <label className="field">
+            <span>Titular</span>
+            <input onChange={(event) => setDraft({ ...draft, account_holder: event.target.value })} required value={draft.account_holder} />
+          </label>
+          <label className="field">
+            <span>Teléfono de Pago Móvil</span>
+            <input onChange={(event) => setDraft({ ...draft, phone_number: event.target.value })} required value={draft.phone_number} />
+          </label>
+          <label className="field">
+            <span>Cédula / RIF</span>
+            <input onChange={(event) => setDraft({ ...draft, identity_number: event.target.value })} required value={draft.identity_number} />
+          </label>
+          <label className="field">
+            <span>Tasa BCV (VES por USD)</span>
+            <input min="0.0001" onChange={(event) => setDraft({ ...draft, usd_to_ves_rate: event.target.value })} required step="0.0001" type="number" value={draft.usd_to_ves_rate} />
+          </label>
+          <label className="field field-wide">
+            <span>Instrucciones para pagar</span>
+            <textarea onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} rows={4} value={draft.instructions} />
+          </label>
+          <label className="check-field">
+            <input checked={draft.is_active} onChange={(event) => setDraft({ ...draft, is_active: event.target.checked })} type="checkbox" />
+            <span>Mostrar estos datos en la app</span>
+          </label>
+        </div>
+        <button className="button button-primary" disabled={saving} type="submit">{saving ? 'Guardando…' : 'Guardar configuración'}</button>
+      </form>
+      <div className="info-panel">
+        <span className="info-mark">i</span>
+        <p>Actualiza manualmente la tasa cuando cambie el BCV. Los comprobantes se envían por WhatsApp; no se almacenan ni se verifican desde este panel.</p>
+      </div>
+    </>
+  );
+}
+
+function MembersPage() {
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [nameDraft, setNameDraft] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadProfiles = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('profiles')
+        .select('id, full_name, role, created_at')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setError('');
+      setProfiles((data ?? []) as Profile[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProfiles();
+  }, [loadProfiles, reloadKey]);
+
+  const saveName = async (profileId: string) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('profiles')
+        .update({ full_name: nameDraft.trim() })
+        .eq('id', profileId);
+      if (error) throw error;
+      setEditingId('');
+      setNotice('Nombre del socio actualizado.');
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  return (
+    <>
+      <PageIntro title="Socios registrados" description="Consulta perfiles y corrige nombres. El rol de administrador se controla desde Supabase." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      {loading ? <LoadingState /> : profiles.length === 0 ? <EmptyState>No hay perfiles registrados.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Socio</th><th>ID de usuario</th><th>Rol</th><th>Registro</th><th /></tr></thead>
+              <tbody>
+                {profiles.map((profile) => (
+                  <tr key={profile.id}>
+                    <td>
+                      {editingId === profile.id ? (
+                        <input className="inline-input" onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} />
+                      ) : <strong>{profile.full_name || 'Sin nombre'}</strong>}
+                    </td>
+                    <td className="id-cell">{profile.id}</td>
+                    <td><StatusPill value={profile.role === 'admin' ? 'Admin' : 'Socio'} positive={profile.role === 'admin'} /></td>
+                    <td>{formatDate(profile.created_at)}</td>
+                    <td className="row-actions">
+                      {editingId === profile.id ? (
+                        <>
+                          <button className="text-button" onClick={() => void saveName(profile.id)} type="button">Guardar</button>
+                          <button className="text-button" onClick={() => setEditingId('')} type="button">Cancelar</button>
+                        </>
+                      ) : (
+                        <button className="text-button" onClick={() => { setEditingId(profile.id); setNameDraft(profile.full_name); }} type="button">Editar nombre</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <p className="security-note">Por seguridad, este panel no cambia roles ni accede a contraseñas o datos internos de Auth.</p>
+    </>
+  );
+}
+
+type MembershipDraft = {
+  user_id: string;
+  plan_id: string;
+  starts_at: string;
+  ends_at: string;
+};
+
+function MembershipsPage({ session }: { session: Session }) {
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [plans, setPlans] = useState<MembershipPlan[]>([]);
+  const [draft, setDraft] = useState<MembershipDraft>({
+    user_id: '',
+    plan_id: '',
+    starts_at: '',
+    ends_at: '',
+  });
+  const [pendingStatus, setPendingStatus] = useState<Record<string, Membership['status']>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadData = useCallback(async () => {
+    try {
+      const client = getSupabaseClient();
+      const [membershipResult, profileResult, planResult] = await Promise.all([
+        client.from('memberships').select('*').order('created_at', { ascending: false }),
+        client.from('profiles').select('id, full_name, role, created_at').order('full_name'),
+        client.from('membership_plans').select('*').order('sort_order'),
+      ]);
+      if (membershipResult.error) throw membershipResult.error;
+      if (profileResult.error) throw profileResult.error;
+      if (planResult.error) throw planResult.error;
+      setError('');
+      setMemberships((membershipResult.data ?? []) as Membership[]);
+      setProfiles((profileResult.data ?? []) as Profile[]);
+      setPlans((planResult.data ?? []) as MembershipPlan[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, reloadKey]);
+
+  const createMembership = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        user_id: draft.user_id,
+        plan_id: draft.plan_id,
+        status: 'active' as const,
+        starts_at: new Date(draft.starts_at).toISOString(),
+        ends_at: draft.ends_at ? new Date(draft.ends_at).toISOString() : null,
+        created_by: session.user.id,
+      };
+      const { error } = await getSupabaseClient().from('memberships').insert(payload);
+      if (error) throw error;
+      setNotice('Membresía creada.');
+      setDraft({ user_id: '', plan_id: '', starts_at: '', ends_at: '' });
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveMembershipStatus = async (membership: Membership) => {
+    const status = pendingStatus[membership.id] ?? membership.status;
+    if (status === membership.status) return;
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('memberships')
+        .update({ status })
+        .eq('id', membership.id);
+      if (error) throw error;
+      setNotice('Estado de membresía actualizado.');
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const profileNames = new Map(profiles.map((profile) => [profile.id, profile.full_name || profile.id]));
+  const planNames = new Map(plans.map((plan) => [plan.id, plan.name]));
+
+  return (
+    <>
+      <PageIntro title="Membresías" description="Asigna un plan a un socio y administra su estado." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      <form className="editor-card" onSubmit={createMembership}>
+        <div className="editor-heading"><h3>Asignar membresía</h3></div>
+        <div className="form-grid">
+          <label className="field">
+            <span>Socio</span>
+            <select onChange={(event) => setDraft({ ...draft, user_id: event.target.value })} required value={draft.user_id}>
+              <option value="">Selecciona un socio</option>
+              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.full_name || profile.id}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Plan</span>
+            <select onChange={(event) => setDraft({ ...draft, plan_id: event.target.value })} required value={draft.plan_id}>
+              <option value="">Selecciona un plan</option>
+              {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · USD {Number(plan.price).toFixed(2)}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Inicio</span>
+            <input onChange={(event) => setDraft({ ...draft, starts_at: event.target.value })} required type="datetime-local" value={draft.starts_at} />
+          </label>
+          <label className="field">
+            <span>Fin (opcional)</span>
+            <input onChange={(event) => setDraft({ ...draft, ends_at: event.target.value })} type="datetime-local" value={draft.ends_at} />
+          </label>
+        </div>
+        <button className="button button-primary" disabled={saving || profiles.length === 0 || plans.length === 0} type="submit">{saving ? 'Guardando…' : 'Crear membresía'}</button>
+      </form>
+      {loading ? <LoadingState /> : memberships.length === 0 ? <EmptyState>No hay membresías registradas.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Socio</th><th>Plan</th><th>Vigencia</th><th>Estado</th><th /></tr></thead>
+              <tbody>
+                {memberships.map((membership) => (
+                  <tr key={membership.id}>
+                    <td><strong>{profileNames.get(membership.user_id) ?? membership.user_id}</strong><span className="cell-subtitle">{membership.user_id}</span></td>
+                    <td>{planNames.get(membership.plan_id) ?? membership.plan_id}</td>
+                    <td>{formatDate(membership.starts_at)}<span className="cell-subtitle">Hasta {formatDate(membership.ends_at)}</span></td>
+                    <td>
+                      <select
+                        aria-label={`Estado de membresía para ${profileNames.get(membership.user_id) ?? membership.user_id}`}
+                        className="compact-select"
+                        onChange={(event) => setPendingStatus({ ...pendingStatus, [membership.id]: event.target.value as Membership['status'] })}
+                        value={pendingStatus[membership.id] ?? membership.status}
+                      >
+                        <option value="active">Activa</option>
+                        <option value="paused">Pausada</option>
+                        <option value="expired">Vencida</option>
+                        <option value="cancelled">Cancelada</option>
+                      </select>
+                    </td>
+                    <td><button className="text-button" onClick={() => void saveMembershipStatus(membership)} type="button">Guardar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+type ClassDraft = {
+  name: string;
+  coach_name: string;
+  starts_at: string;
+  duration_minutes: string;
+  capacity: string;
+  location: string;
+  is_active: boolean;
+};
+
+const emptyClass = (): ClassDraft => ({
+  name: '',
+  coach_name: '',
+  starts_at: '',
+  duration_minutes: '45',
+  capacity: '20',
+  location: '',
+  is_active: true,
+});
+
+function ClassesPage() {
+  const [classes, setClasses] = useState<GymClass[]>([]);
+  const [draft, setDraft] = useState<ClassDraft>(emptyClass());
+  const [editingId, setEditingId] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadClasses = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('classes')
+        .select('*')
+        .order('starts_at', { ascending: true });
+      if (error) throw error;
+      setError('');
+      setClasses((data ?? []) as GymClass[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadClasses();
+  }, [loadClasses, reloadKey]);
+
+  const editClass = (gymClass: GymClass) => {
+    setDraft({
+      name: gymClass.name,
+      coach_name: gymClass.coach_name,
+      starts_at: toLocalDateTimeInput(gymClass.starts_at),
+      duration_minutes: String(gymClass.duration_minutes),
+      capacity: String(gymClass.capacity),
+      location: gymClass.location,
+      is_active: gymClass.is_active,
+    });
+    setEditingId(gymClass.id);
+    setShowForm(true);
+  };
+
+  const saveClass = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        name: draft.name.trim(),
+        coach_name: draft.coach_name.trim(),
+        starts_at: new Date(draft.starts_at).toISOString(),
+        duration_minutes: Number(draft.duration_minutes),
+        capacity: Number(draft.capacity),
+        location: draft.location.trim(),
+        is_active: draft.is_active,
+      };
+      const query = getSupabaseClient().from('classes');
+      const { error } = editingId
+        ? await query.update(payload).eq('id', editingId)
+        : await query.insert(payload);
+      if (error) throw error;
+      setNotice(editingId ? 'Clase actualizada.' : 'Clase creada.');
+      setShowForm(false);
+      setEditingId('');
+      setDraft(emptyClass());
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startNew = () => {
+    setDraft(emptyClass());
+    setEditingId('');
+    setShowForm(true);
+  };
+
+  return (
+    <>
+      <PageIntro
+        title="Horario de clases"
+        description="Las clases se guardan en Supabase; la app móvil debe conectarse a esta tabla para mostrarlas."
+        action={<button className="button button-primary" onClick={startNew} type="button">＋ Nueva clase</button>}
+      />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <form className="editor-card" onSubmit={saveClass}>
+          <div className="editor-heading">
+            <h3>{editingId ? 'Editar clase' : 'Crear clase'}</h3>
+            <button className="text-button" onClick={() => setShowForm(false)} type="button">Cancelar</button>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              <span>Nombre de la clase</span>
+              <input onChange={(event) => setDraft({ ...draft, name: event.target.value })} required value={draft.name} />
+            </label>
+            <label className="field">
+              <span>Instructor</span>
+              <input onChange={(event) => setDraft({ ...draft, coach_name: event.target.value })} value={draft.coach_name} />
+            </label>
+            <label className="field">
+              <span>Fecha y hora</span>
+              <input onChange={(event) => setDraft({ ...draft, starts_at: event.target.value })} required type="datetime-local" value={draft.starts_at} />
+            </label>
+            <label className="field">
+              <span>Duración (minutos)</span>
+              <input min="1" onChange={(event) => setDraft({ ...draft, duration_minutes: event.target.value })} required type="number" value={draft.duration_minutes} />
+            </label>
+            <label className="field">
+              <span>Capacidad</span>
+              <input min="1" onChange={(event) => setDraft({ ...draft, capacity: event.target.value })} required type="number" value={draft.capacity} />
+            </label>
+            <label className="field">
+              <span>Ubicación</span>
+              <input onChange={(event) => setDraft({ ...draft, location: event.target.value })} value={draft.location} />
+            </label>
+            <label className="check-field">
+              <input checked={draft.is_active} onChange={(event) => setDraft({ ...draft, is_active: event.target.checked })} type="checkbox" />
+              <span>Clase activa</span>
+            </label>
+          </div>
+          <button className="button button-primary" disabled={saving} type="submit">{saving ? 'Guardando…' : 'Guardar clase'}</button>
+        </form>
+      )}
+      {loading ? <LoadingState /> : classes.length === 0 ? <EmptyState>No hay clases creadas.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Clase</th><th>Fecha</th><th>Duración / cupos</th><th>Estado</th><th /></tr></thead>
+              <tbody>
+                {classes.map((gymClass) => (
+                  <tr key={gymClass.id}>
+                    <td><strong>{gymClass.name}</strong><span className="cell-subtitle">{gymClass.coach_name || 'Sin instructor'} · {gymClass.location || 'Sin ubicación'}</span></td>
+                    <td>{formatDate(gymClass.starts_at)}</td>
+                    <td>{gymClass.duration_minutes} min · {gymClass.capacity} plazas</td>
+                    <td><StatusPill value={gymClass.is_active ? 'Activa' : 'Inactiva'} positive={gymClass.is_active} /></td>
+                    <td><button className="text-button" onClick={() => editClass(gymClass)} type="button">Editar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ReservationsPage() {
+  const [reservations, setReservations] = useState<ClassReservation[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [classes, setClasses] = useState<GymClass[]>([]);
+  const [pendingStatus, setPendingStatus] = useState<Record<string, ClassReservation['status']>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadData = useCallback(async () => {
+    try {
+      const client = getSupabaseClient();
+      const [reservationResult, profileResult, classResult] = await Promise.all([
+        client.from('class_reservations').select('*').order('created_at', { ascending: false }),
+        client.from('profiles').select('id, full_name, role, created_at'),
+        client.from('classes').select('*'),
+      ]);
+      if (reservationResult.error) throw reservationResult.error;
+      if (profileResult.error) throw profileResult.error;
+      if (classResult.error) throw classResult.error;
+      setError('');
+      setReservations((reservationResult.data ?? []) as ClassReservation[]);
+      setProfiles((profileResult.data ?? []) as Profile[]);
+      setClasses((classResult.data ?? []) as GymClass[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, reloadKey]);
+
+  const saveStatus = async (reservation: ClassReservation) => {
+    const status = pendingStatus[reservation.id] ?? reservation.status;
+    if (status === reservation.status) return;
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('class_reservations')
+        .update({ status })
+        .eq('id', reservation.id);
+      if (error) throw error;
+      setNotice('Reserva actualizada.');
+      setLoading(true);
+      setError('');
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const profileNames = new Map(profiles.map((profile) => [profile.id, profile.full_name || profile.id]));
+  const classNames = new Map(classes.map((gymClass) => [gymClass.id, gymClass.name]));
+
+  return (
+    <>
+      <PageIntro title="Reservas de clases" description="Puedes cancelar o restaurar reservas. La actualización está limitada a administradores por RLS." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      {loading ? <LoadingState /> : reservations.length === 0 ? <EmptyState>No hay reservas registradas.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Socio</th><th>Clase</th><th>Reserva</th><th>Estado</th><th /></tr></thead>
+              <tbody>
+                {reservations.map((reservation) => (
+                  <tr key={reservation.id}>
+                    <td><strong>{profileNames.get(reservation.user_id) ?? reservation.user_id}</strong><span className="cell-subtitle">{reservation.user_id}</span></td>
+                    <td>{classNames.get(reservation.class_id) ?? reservation.class_id}</td>
+                    <td>{formatDate(reservation.created_at)}</td>
+                    <td>
+                      <select
+                        aria-label={`Estado de reserva para ${profileNames.get(reservation.user_id) ?? reservation.user_id}`}
+                        className="compact-select"
+                        onChange={(event) => setPendingStatus({ ...pendingStatus, [reservation.id]: event.target.value as ClassReservation['status'] })}
+                        value={pendingStatus[reservation.id] ?? reservation.status}
+                      >
+                        <option value="booked">Reservada</option>
+                        <option value="cancelled">Cancelada</option>
+                      </select>
+                    </td>
+                    <td><button className="text-button" onClick={() => void saveStatus(reservation)} type="button">Guardar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;

@@ -1,0 +1,69 @@
+export type AdminSection =
+  | 'overview'
+  | 'plans'
+  | 'payment'
+  | 'members'
+  | 'memberships'
+  | 'classes'
+  | 'reservations';
+
+export type Profile = {
+  id: string;
+  full_name: string;
+  role: 'admin' | 'member';
+  created_at: string;
+};
+
+export type MembershipPlan = {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  currency: string;
+  billing_period: string;
+  benefits: string[];
+  is_active: boolean;
+  is_sample: boolean;
+  sort_order: number;
+};
+
+export type MobilePaymentSettings = {
+  id: number;
+  bank_name: string;
+  bank_code: string;
+  account_holder: string;
+  phone_number: string;
+  identity_number: string;
+  instructions: string;
+  is_active: boolean;
+  usd_to_ves_rate: number | string | null;
+};
+
+export type Membership = {
+  id: string;
+  user_id: string;
+  plan_id: string;
+  status: 'active' | 'paused' | 'expired' | 'cancelled';
+  starts_at: string;
+  ends_at: string | null;
+  created_at: string;
+};
+
+export type GymClass = {
+  id: string;
+  name: string;
+  coach_name: string;
+  starts_at: string;
+  duration_minutes: number;
+  capacity: number;
+  location: string;
+  is_active: boolean;
+};
+
+export type ClassReservation = {
+  id: string;
+  class_id: string;
+  user_id: string;
+  status: 'booked' | 'cancelled';
+  created_at: string;
+};
