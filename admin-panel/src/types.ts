@@ -6,7 +6,8 @@ export type AdminSection =
   | 'members'
   | 'memberships'
   | 'classes'
-  | 'reservations';
+  | 'reservations'
+  | 'coupons';
 
 export type Profile = {
   id: string;
@@ -77,5 +78,18 @@ export type ClassReservation = {
   class_id: string;
   user_id: string;
   status: 'booked' | 'cancelled';
+  created_at: string;
+};
+
+export type Coupon = {
+  id: string;
+  code: string;
+  description: string;
+  discount_type: 'percent' | 'fixed';
+  discount_value: number;
+  max_uses: number | null;
+  uses_count: number;
+  expires_at: string | null;
+  is_active: boolean;
   created_at: string;
 };

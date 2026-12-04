@@ -4,6 +4,7 @@ import { getSupabaseClient, isSupabaseConfigured } from './lib/supabase';
 import type {
   AdminSection,
   ClassReservation,
+  Coupon,
   GymClass,
   Membership,
   MembershipPlan,
@@ -22,6 +23,7 @@ const navigation: { id: AdminSection; label: string; short: string }[] = [
   { id: 'memberships', label: 'Membresías', short: 'MB' },
   { id: 'classes', label: 'Clases', short: 'CL' },
   { id: 'reservations', label: 'Reservas', short: 'RV' },
+  { id: 'coupons', label: 'Cupones', short: 'CP' },
 ];
 
 const sectionInfo: Record<AdminSection, { title: string; description: string }> = {
@@ -56,6 +58,10 @@ const sectionInfo: Record<AdminSection, { title: string; description: string }> 
   reservations: {
     title: 'Reservas',
     description: 'Consulta las reservas y actualiza su estado.',
+  },
+  coupons: {
+    title: 'Cupones',
+    description: 'Crea y administra códigos de descuento para los socios.',
   },
 };
 
@@ -282,6 +288,7 @@ function App() {
       {section === 'memberships' && <MembershipsPage session={session} />}
       {section === 'classes' && <ClassesPage />}
       {section === 'reservations' && <ReservationsPage />}
+      {section === 'coupons' && <CouponsPage />}
     </AdminShell>
   );
 }
@@ -2150,6 +2157,319 @@ function ReservationsPage() {
                       </select>
                     </td>
                     <td><button className="text-button" onClick={() => void saveStatus(reservation)} type="button">Guardar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+type CouponDraft = {
+  code: string;
+  description: string;
+  discount_type: 'percent' | 'fixed';
+  discount_value: string;
+  max_uses: string;
+  expires_at: string;
+  is_active: boolean;
+};
+
+const emptyCouponDraft: CouponDraft = {
+  code: '',
+  description: '',
+  discount_type: 'percent',
+  discount_value: '10',
+  max_uses: '',
+  expires_at: '',
+  is_active: true,
+};
+
+function generateCouponCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `STAR-${suffix}`;
+}
+
+function CouponsPage() {
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [draft, setDraft] = useState<CouponDraft>(emptyCouponDraft);
+  const [editingId, setEditingId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadCoupons = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('coupons')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setError('');
+      setCoupons((data ?? []) as Coupon[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCoupons();
+  }, [loadCoupons, reloadKey]);
+
+  const startEdit = (coupon: Coupon) => {
+    setEditingId(coupon.id);
+    setDraft({
+      code: coupon.code,
+      description: coupon.description,
+      discount_type: coupon.discount_type,
+      discount_value: String(coupon.discount_value),
+      max_uses: coupon.max_uses === null ? '' : String(coupon.max_uses),
+      expires_at: coupon.expires_at ? toLocalDateTimeInput(coupon.expires_at) : '',
+      is_active: coupon.is_active,
+    });
+    setNotice('');
+    setError('');
+  };
+
+  const resetForm = () => {
+    setEditingId('');
+    setDraft(emptyCouponDraft);
+  };
+
+  const saveCoupon = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanCode = draft.code.trim().toUpperCase().replace(/\s+/g, '');
+    const discountValue = Number(draft.discount_value);
+    const maxUses = draft.max_uses.trim() ? Number(draft.max_uses) : null;
+
+    if (cleanCode.length < 2 || cleanCode.length > 40) {
+      setError('El código debe tener entre 2 y 40 caracteres.');
+      return;
+    }
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      setError('El valor del descuento debe ser mayor a 0.');
+      return;
+    }
+    if (draft.discount_type === 'percent' && discountValue > 100) {
+      setError('El descuento porcentual no puede superar el 100%.');
+      return;
+    }
+    if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses <= 0)) {
+      setError('El límite de usos debe ser un número entero mayor a 0.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        code: cleanCode,
+        description: draft.description.trim(),
+        discount_type: draft.discount_type,
+        discount_value: discountValue,
+        max_uses: maxUses,
+        expires_at: draft.expires_at ? new Date(draft.expires_at).toISOString() : null,
+        is_active: draft.is_active,
+      };
+      const client = getSupabaseClient();
+      const { error } = editingId
+        ? await client.from('coupons').update(payload).eq('id', editingId)
+        : await client.from('coupons').insert(payload);
+      if (error) throw error;
+      setNotice(editingId ? 'Cupón actualizado.' : 'Cupón creado.');
+      resetForm();
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      const message = errorText(error);
+      setError(
+        message.includes('duplicate key') || message.includes('23505')
+          ? 'Ya existe un cupón con ese código.'
+          : message,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleActive = async (coupon: Coupon) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('coupons')
+        .update({ is_active: !coupon.is_active })
+        .eq('id', coupon.id);
+      if (error) throw error;
+      setNotice(coupon.is_active ? 'Cupón desactivado.' : 'Cupón activado.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const deleteCoupon = async (coupon: Coupon) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('coupons')
+        .delete()
+        .eq('id', coupon.id);
+      if (error) throw error;
+      if (editingId === coupon.id) resetForm();
+      setNotice('Cupón eliminado.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  return (
+    <>
+      <PageIntro title="Cupones de descuento" description="Crea códigos promocionales por porcentaje o monto fijo." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      <form className="editor-card" onSubmit={saveCoupon}>
+        <div className="editor-heading">
+          <h3>{editingId ? 'Editar cupón' : 'Nuevo cupón'}</h3>
+          <div className="row-actions">
+            <button
+              className="text-button"
+              onClick={() => setDraft({ ...draft, code: generateCouponCode() })}
+              type="button"
+            >
+              Generar código
+            </button>
+            {editingId && (
+              <button className="text-button" onClick={resetForm} type="button">
+                Cancelar edición
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="form-grid">
+          <label className="field">
+            <span>Código</span>
+            <input
+              maxLength={40}
+              onChange={(event) => setDraft({ ...draft, code: event.target.value.toUpperCase() })}
+              placeholder="EJ: STARGYM20"
+              required
+              value={draft.code}
+            />
+          </label>
+          <label className="field">
+            <span>Tipo de descuento</span>
+            <select
+              onChange={(event) => setDraft({ ...draft, discount_type: event.target.value as 'percent' | 'fixed' })}
+              value={draft.discount_type}
+            >
+              <option value="percent">Porcentaje (%)</option>
+              <option value="fixed">Monto fijo (USD)</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>{draft.discount_type === 'percent' ? 'Porcentaje (%)' : 'Monto (USD)'}</span>
+            <input
+              min="0.01"
+              onChange={(event) => setDraft({ ...draft, discount_value: event.target.value })}
+              required
+              step="0.01"
+              type="number"
+              value={draft.discount_value}
+            />
+          </label>
+          <label className="field">
+            <span>Límite de usos (opcional)</span>
+            <input
+              min="1"
+              onChange={(event) => setDraft({ ...draft, max_uses: event.target.value })}
+              placeholder="Ilimitado"
+              step="1"
+              type="number"
+              value={draft.max_uses}
+            />
+          </label>
+          <label className="field">
+            <span>Vence (opcional)</span>
+            <input
+              onChange={(event) => setDraft({ ...draft, expires_at: event.target.value })}
+              type="datetime-local"
+              value={draft.expires_at}
+            />
+          </label>
+          <label className="field">
+            <span>Descripción (opcional)</span>
+            <input
+              onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+              placeholder="Promoción de bienvenida"
+              value={draft.description}
+            />
+          </label>
+          <label className="check-field">
+            <input
+              checked={draft.is_active}
+              onChange={(event) => setDraft({ ...draft, is_active: event.target.checked })}
+              type="checkbox"
+            />
+            <span>Cupón activo</span>
+          </label>
+        </div>
+        <button className="button button-primary" disabled={saving} type="submit">
+          {saving ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear cupón'}
+        </button>
+      </form>
+      {loading ? <LoadingState /> : coupons.length === 0 ? <EmptyState>No hay cupones creados todavía.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Descuento</th>
+                  <th>Usos</th>
+                  <th>Vence</th>
+                  <th>Estado</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {coupons.map((coupon) => (
+                  <tr key={coupon.id}>
+                    <td>
+                      <strong>{coupon.code}</strong>
+                      {coupon.description && <span className="cell-subtitle">{coupon.description}</span>}
+                    </td>
+                    <td>
+                      {coupon.discount_type === 'percent'
+                        ? `${Number(coupon.discount_value)}%`
+                        : `USD ${Number(coupon.discount_value).toFixed(2)}`}
+                    </td>
+                    <td>{coupon.uses_count} / {coupon.max_uses ?? 'Ilimitado'}</td>
+                    <td>{coupon.expires_at ? formatDate(coupon.expires_at) : 'Sin vencimiento'}</td>
+                    <td><StatusPill value={coupon.is_active ? 'Activo' : 'Inactivo'} positive={coupon.is_active} /></td>
+                    <td className="row-actions">
+                      <button className="text-button" onClick={() => startEdit(coupon)} type="button">Editar</button>
+                      <button className="text-button" onClick={() => void toggleActive(coupon)} type="button">
+                        {coupon.is_active ? 'Desactivar' : 'Activar'}
+                      </button>
+                      <button className="text-button" onClick={() => void deleteCoupon(coupon)} type="button">Eliminar</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
