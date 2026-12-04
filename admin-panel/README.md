@@ -18,6 +18,7 @@ Never put a Supabase `service_role` or secret key in this browser app. Promote a
 - Edit Pago Móvil receiver details and the manual BCV exchange rate.
 - View member profiles and edit display names.
 - Create memberships and update their status.
+- Create, edit, activate, deactivate, and delete workout routines available to members.
 - Create and edit classes.
 - Review reservations and change their status.
 

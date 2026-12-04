@@ -1,6 +1,7 @@
 export type AdminSection =
   | 'overview'
   | 'plans'
+  | 'routines'
   | 'payment'
   | 'members'
   | 'memberships'
@@ -24,6 +25,17 @@ export type MembershipPlan = {
   benefits: string[];
   is_active: boolean;
   is_sample: boolean;
+  sort_order: number;
+};
+
+export type WorkoutRoutine = {
+  id: string;
+  name_es: string;
+  name_en: string;
+  description: string;
+  default_duration_minutes: number;
+  is_rest_day: boolean;
+  is_active: boolean;
   sort_order: number;
 };
 

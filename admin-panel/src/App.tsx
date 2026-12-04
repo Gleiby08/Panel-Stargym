@@ -9,12 +9,14 @@ import type {
   MembershipPlan,
   MobilePaymentSettings,
   Profile,
+  WorkoutRoutine,
 } from './types';
 import './App.css';
 
 const navigation: { id: AdminSection; label: string; short: string }[] = [
   { id: 'overview', label: 'Resumen', short: 'RS' },
   { id: 'plans', label: 'Planes', short: 'PL' },
+  { id: 'routines', label: 'Rutinas', short: 'RT' },
   { id: 'payment', label: 'Pago móvil', short: 'PM' },
   { id: 'members', label: 'Socios', short: 'SO' },
   { id: 'memberships', label: 'Membresías', short: 'MB' },
@@ -30,6 +32,10 @@ const sectionInfo: Record<AdminSection, { title: string; description: string }> 
   plans: {
     title: 'Planes',
     description: 'Crea, edita y publica las membresías que se muestran en la app.',
+  },
+  routines: {
+    title: 'Rutinas',
+    description: 'Administra las rutinas disponibles, su duración y su visibilidad en la app.',
   },
   payment: {
     title: 'Pago móvil',
@@ -218,6 +224,7 @@ function App() {
     >
       {section === 'overview' && <OverviewPage />}
       {section === 'plans' && <PlansPage />}
+      {section === 'routines' && <WorkoutRoutinesPage />}
       {section === 'payment' && <PaymentSettingsPage />}
       {section === 'members' && <MembersPage />}
       {section === 'memberships' && <MembershipsPage session={session} />}
@@ -713,6 +720,265 @@ function PlansPage() {
 
 function StatusPill({ value, positive = false }: { value: string; positive?: boolean }) {
   return <span className={`status-pill ${positive ? 'status-positive' : 'status-neutral'}`}>{value}</span>;
+}
+
+type WorkoutRoutineDraft = {
+  name_es: string;
+  name_en: string;
+  description: string;
+  default_duration_minutes: string;
+  is_rest_day: boolean;
+  is_active: boolean;
+  sort_order: string;
+};
+
+const emptyWorkoutRoutine: WorkoutRoutineDraft = {
+  name_es: '',
+  name_en: '',
+  description: '',
+  default_duration_minutes: '45',
+  is_rest_day: false,
+  is_active: true,
+  sort_order: '0',
+};
+
+function WorkoutRoutinesPage() {
+  const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
+  const [draft, setDraft] = useState<WorkoutRoutineDraft>(emptyWorkoutRoutine);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadRoutines = useCallback(async () => {
+    try {
+      const { data, error } = await getSupabaseClient()
+        .from('workout_routines')
+        .select('*')
+        .order('sort_order', { ascending: true })
+        .order('name_es', { ascending: true });
+      if (error) throw error;
+      setError('');
+      setRoutines((data ?? []) as WorkoutRoutine[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRoutines();
+  }, [loadRoutines, reloadKey]);
+
+  const startNew = () => {
+    setDraft(emptyWorkoutRoutine);
+    setEditingId(null);
+    setShowForm(true);
+    setNotice('');
+  };
+
+  const startEdit = (routine: WorkoutRoutine) => {
+    setDraft({
+      name_es: routine.name_es,
+      name_en: routine.name_en,
+      description: routine.description,
+      default_duration_minutes: String(routine.default_duration_minutes),
+      is_rest_day: routine.is_rest_day,
+      is_active: routine.is_active,
+      sort_order: String(routine.sort_order),
+    });
+    setEditingId(routine.id);
+    setShowForm(true);
+    setNotice('');
+  };
+
+  const saveRoutine = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+
+    try {
+      const payload = {
+        name_es: draft.name_es.trim(),
+        name_en: draft.name_en.trim(),
+        description: draft.description.trim(),
+        default_duration_minutes: Number(draft.default_duration_minutes),
+        is_rest_day: draft.is_rest_day,
+        is_active: draft.is_active,
+        sort_order: Number(draft.sort_order) || 0,
+      };
+      const query = getSupabaseClient().from('workout_routines');
+      const result = editingId
+        ? await query.update(payload).eq('id', editingId)
+        : await query.insert(payload);
+      if (result.error) throw result.error;
+
+      setNotice(editingId ? 'Rutina actualizada.' : 'Rutina creada.');
+      setShowForm(false);
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteRoutine = async (routine: WorkoutRoutine) => {
+    const confirmed = window.confirm(
+      `¿Eliminar la rutina "${routine.name_es}"? Dejará de aparecer en la app.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingId(routine.id);
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('workout_routines')
+        .delete()
+        .eq('id', routine.id);
+      if (error) throw error;
+      setNotice('Rutina eliminada.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <>
+      <PageIntro
+        title="Rutinas disponibles"
+        description="Administra las opciones que pueden elegir los socios en su plan semanal."
+        action={<button className="button button-primary" onClick={startNew} type="button">＋ Nueva rutina</button>}
+      />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+      {showForm && (
+        <form className="editor-card" onSubmit={saveRoutine}>
+          <div className="editor-heading">
+            <h3>{editingId ? 'Editar rutina' : 'Crear rutina'}</h3>
+            <button className="text-button" onClick={() => setShowForm(false)} type="button">Cancelar</button>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              <span>Nombre en español</span>
+              <input
+                maxLength={80}
+                onChange={(event) => setDraft({ ...draft, name_es: event.target.value })}
+                required
+                value={draft.name_es}
+              />
+            </label>
+            <label className="field">
+              <span>Nombre en inglés</span>
+              <input
+                maxLength={80}
+                onChange={(event) => setDraft({ ...draft, name_en: event.target.value })}
+                value={draft.name_en}
+              />
+            </label>
+            <label className="field field-wide">
+              <span>Descripción</span>
+              <textarea
+                onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                rows={2}
+                value={draft.description}
+              />
+            </label>
+            <label className="field">
+              <span>Duración predeterminada (minutos)</span>
+              <input
+                max="240"
+                min="1"
+                onChange={(event) => setDraft({ ...draft, default_duration_minutes: event.target.value })}
+                required
+                type="number"
+                value={draft.default_duration_minutes}
+              />
+            </label>
+            <label className="field">
+              <span>Orden de aparición</span>
+              <input
+                onChange={(event) => setDraft({ ...draft, sort_order: event.target.value })}
+                step="1"
+                type="number"
+                value={draft.sort_order}
+              />
+            </label>
+            <label className="check-field">
+              <input
+                checked={draft.is_rest_day}
+                onChange={(event) => setDraft({ ...draft, is_rest_day: event.target.checked })}
+                type="checkbox"
+              />
+              <span>Es un día de descanso (sin temporizador)</span>
+            </label>
+            <label className="check-field">
+              <input
+                checked={draft.is_active}
+                onChange={(event) => setDraft({ ...draft, is_active: event.target.checked })}
+                type="checkbox"
+              />
+              <span>Activo y visible en la app</span>
+            </label>
+          </div>
+          <button className="button button-primary" disabled={saving} type="submit">
+            {saving ? 'Guardando…' : 'Guardar rutina'}
+          </button>
+        </form>
+      )}
+      {loading ? <LoadingState /> : routines.length === 0 ? (
+        <EmptyState>Aún no hay rutinas en el catálogo.</EmptyState>
+      ) : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead><tr><th>Rutina</th><th>Duración</th><th>Estado</th><th>Tipo</th><th /></tr></thead>
+              <tbody>
+                {routines.map((routine) => (
+                  <tr key={routine.id}>
+                    <td>
+                      <strong>{routine.name_es}</strong>
+                      <span className="cell-subtitle">
+                        {routine.name_en || routine.name_es} · {routine.description || 'Sin descripción'}
+                      </span>
+                    </td>
+                    <td>{routine.default_duration_minutes} min</td>
+                    <td>
+                      <StatusPill value={routine.is_active ? 'Activa' : 'Inactiva'} positive={routine.is_active} />
+                    </td>
+                    <td>{routine.is_rest_day ? 'Descanso' : 'Entrenamiento'}</td>
+                    <td className="row-actions">
+                      <button className="text-button" onClick={() => startEdit(routine)} type="button">Editar</button>
+                      <button
+                        className="text-button"
+                        disabled={deletingId === routine.id}
+                        onClick={() => void deleteRoutine(routine)}
+                        type="button"
+                      >
+                        {deletingId === routine.id ? 'Eliminando…' : 'Eliminar'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 type PaymentDraft = Omit<MobilePaymentSettings, 'id' | 'usd_to_ves_rate'> & {
