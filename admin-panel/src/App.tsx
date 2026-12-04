@@ -1379,20 +1379,15 @@ function MembersPage({ session }: { session: Session }) {
       ? plans.filter((plan) => plan.is_active)
       : plans;
 
-  const openMembershipActivator = (profile: Profile, previousMembership?: Membership) => {
+  const openMembershipActivator = (profile: Profile) => {
     setError('');
     setNotice('');
     closeAccountEditor();
-    const defaultPlan = (previousMembership
-      ? selectablePlans.find((plan) => plan.id === previousMembership.plan_id)
-      : undefined) ?? selectablePlans[0];
     const nowInput = toLocalDateTimeInput(new Date());
     setActivatingProfile(profile);
-    setActivationPlanId(defaultPlan?.id ?? '');
+    setActivationPlanId('');
     setActivationStartsAt(nowInput);
-    setActivationEndsAt(
-      defaultPlan ? defaultMembershipEndsAt(nowInput, defaultPlan.billing_period) : '',
-    );
+    setActivationEndsAt('');
   };
 
   const closeMembershipActivator = () => {
@@ -1405,7 +1400,11 @@ function MembersPage({ session }: { session: Session }) {
   const handleActivationPlanChange = (planId: string) => {
     setActivationPlanId(planId);
     const plan = plans.find((item) => item.id === planId);
-    if (plan && activationStartsAt) {
+    if (!plan) {
+      setActivationEndsAt('');
+      return;
+    }
+    if (activationStartsAt) {
       setActivationEndsAt(defaultMembershipEndsAt(activationStartsAt, plan.billing_period));
     }
   };
@@ -1470,25 +1469,17 @@ function MembersPage({ session }: { session: Session }) {
     }
   };
 
-  const changeMembershipStatus = async (membership: Membership) => {
-    const nextStatus: Membership['status'] =
-      membership.status === 'active' ? 'paused' : 'active';
-
-    if (nextStatus === 'active' && membershipIsExpired(membership)) {
-      setError('Esta membresía venció. Asígnale una renovación desde la sección Membresías.');
-      return;
-    }
-
+  const deactivateMembership = async (membership: Membership) => {
     setChangingMembershipId(membership.id);
     setError('');
     setNotice('');
     try {
       const { error } = await getSupabaseClient()
         .from('memberships')
-        .update({ status: nextStatus })
+        .update({ status: 'paused' })
         .eq('id', membership.id);
       if (error) throw error;
-      setNotice(nextStatus === 'active' ? 'Membresía activada.' : 'Membresía desactivada.');
+      setNotice('Membresía desactivada.');
       setLoading(true);
       setReloadKey((key) => key + 1);
     } catch (error) {
@@ -1532,6 +1523,7 @@ function MembersPage({ session }: { session: Session }) {
                     required
                     value={activationPlanId}
                   >
+                    <option value="">Selecciona un plan</option>
                     {selectablePlans.map((plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.name} · {plan.currency} {Number(plan.price).toFixed(2)} ({plan.billing_period === 'year' ? 'Anual' : 'Mensual'})
@@ -1627,12 +1619,6 @@ function MembersPage({ session }: { session: Session }) {
                   const membership = currentMembershipForUser(membershipsByUser.get(profile.id) ?? []);
                   const membershipExpired = membership ? membershipIsExpired(membership) : false;
                   const canDeactivate = Boolean(membership && membership.status === 'active' && !membershipExpired);
-                  const canActivateExisting = Boolean(
-                    membership
-                    && membership.status !== 'active'
-                    && !membershipExpired,
-                  );
-                  const needsNewMembership = !membership || membershipExpired;
                   const planName = membership ? planNames.get(membership.plan_id) : undefined;
                   return (
                     <tr key={profile.id}>
@@ -1653,28 +1639,26 @@ function MembersPage({ session }: { session: Session }) {
                             <span className="cell-subtitle">
                               {planName ? `${planName} · ` : ''}Hasta {formatDate(membership.ends_at)}
                             </span>
-                            {canDeactivate || canActivateExisting ? (
+                            {canDeactivate ? (
                               <button
                                 className="membership-toggle"
                                 disabled={changingMembershipId === membership.id}
-                                onClick={() => void changeMembershipStatus(membership)}
+                                onClick={() => void deactivateMembership(membership)}
                                 type="button"
                               >
                                 {changingMembershipId === membership.id
                                   ? 'Actualizando…'
-                                  : canDeactivate
-                                    ? 'Desactivar membresía'
-                                    : 'Activar membresía'}
+                                  : 'Desactivar membresía'}
                               </button>
-                            ) : needsNewMembership ? (
+                            ) : (
                               <button
                                 className="membership-toggle"
-                                onClick={() => openMembershipActivator(profile, membership)}
+                                onClick={() => openMembershipActivator(profile)}
                                 type="button"
                               >
                                 Activar membresía
                               </button>
-                            ) : null}
+                            )}
                           </div>
                         ) : (
                           <div className="membership-cell">
