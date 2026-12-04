@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
+import { FunctionsHttpError, type Session } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured } from './lib/supabase';
 import type {
   AdminSection,
@@ -75,6 +75,44 @@ function errorText(error: unknown) {
   }
 
   return 'Ocurrió un error inesperado.';
+}
+
+type MemberAccountRequest =
+  | { action: 'get'; userId: string }
+  | { action: 'update'; userId: string; email?: string; password?: string };
+
+type MemberAccountResponse = { email: string };
+
+async function requestMemberAccount(
+  body: MemberAccountRequest,
+): Promise<MemberAccountResponse> {
+  const { data, error } = await getSupabaseClient().functions.invoke<MemberAccountResponse>(
+    'admin-manage-member-account',
+    { body },
+  );
+  if (error) {
+    if (error instanceof FunctionsHttpError) {
+      let responseBody: unknown;
+      try {
+        responseBody = await error.context.json();
+      } catch {
+        throw error;
+      }
+      if (
+        typeof responseBody === 'object' &&
+        responseBody !== null &&
+        'error' in responseBody &&
+        typeof responseBody.error === 'string'
+      ) {
+        throw new Error(responseBody.error);
+      }
+    }
+    throw error;
+  }
+  if (!data || typeof data.email !== 'string') {
+    throw new Error('La función de administración devolvió una respuesta inválida.');
+  }
+  return data;
 }
 
 function formatDate(value: string | null) {
@@ -1128,24 +1166,83 @@ function PaymentSettingsPage() {
   );
 }
 
+const membershipStatusLabels: Record<Membership['status'], string> = {
+  active: 'Activa',
+  paused: 'Pausada',
+  expired: 'Vencida',
+  cancelled: 'Cancelada',
+};
+
+function membershipEndedByDate(membership: Membership) {
+  if (!membership.ends_at) return false;
+  const endsAt = Date.parse(membership.ends_at);
+  return Number.isFinite(endsAt) && endsAt <= Date.now();
+}
+
+function membershipIsExpired(membership: Membership) {
+  return membership.status === 'expired' || membershipEndedByDate(membership);
+}
+
+function currentMembershipForUser(memberships: Membership[]) {
+  const rank = (membership: Membership) => {
+    if (membership.status === 'active') return 0;
+    if (membership.status === 'paused') return 1;
+    if (membership.status === 'cancelled') return 2;
+    return 3;
+  };
+
+  return [...memberships].sort((left, right) => {
+    const rankDiff = rank(left) - rank(right);
+    if (rankDiff !== 0) return rankDiff;
+    return Date.parse(right.created_at) - Date.parse(left.created_at);
+  })[0];
+}
+
+function membershipToggleError(error: unknown) {
+  const message = errorText(error);
+  if (
+    message.includes('memberships_one_active_per_user')
+    || message.includes('duplicate key')
+  ) {
+    return 'Este socio ya tiene otra membresía activa. Desactívala primero o renuévala desde Membresías.';
+  }
+  return message;
+}
+
 function MembersPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [memberships, setMemberships] = useState<Membership[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState('');
   const [nameDraft, setNameDraft] = useState('');
+  const [accountProfile, setAccountProfile] = useState<Profile | null>(null);
+  const [accountEmail, setAccountEmail] = useState('');
+  const [accountEmailDraft, setAccountEmailDraft] = useState('');
+  const [accountPasswordDraft, setAccountPasswordDraft] = useState('');
+  const [accountPasswordConfirm, setAccountPasswordConfirm] = useState('');
+  const [accountLoading, setAccountLoading] = useState(false);
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [changingMembershipId, setChangingMembershipId] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   const loadProfiles = useCallback(async () => {
     try {
-      const { data, error } = await getSupabaseClient()
-        .from('profiles')
-        .select('id, full_name, role, created_at')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
+      const client = getSupabaseClient();
+      const [profileResult, membershipResult] = await Promise.all([
+        client.from('profiles')
+          .select('id, full_name, role, created_at')
+          .order('created_at', { ascending: false }),
+        client.from('memberships')
+          .select('*')
+          .order('created_at', { ascending: false }),
+      ]);
+      if (profileResult.error) throw profileResult.error;
+      if (membershipResult.error) throw membershipResult.error;
       setError('');
-      setProfiles((data ?? []) as Profile[]);
+      setProfiles((profileResult.data ?? []) as Profile[]);
+      setMemberships((membershipResult.data ?? []) as Membership[]);
     } catch (error) {
       setError(errorText(error));
     } finally {
@@ -1176,45 +1273,269 @@ function MembersPage() {
     }
   };
 
+  const openAccountEditor = async (profile: Profile) => {
+    setError('');
+    setNotice('');
+    setAccountProfile(profile);
+    setAccountEmail('');
+    setAccountEmailDraft('');
+    setAccountPasswordDraft('');
+    setAccountPasswordConfirm('');
+    setAccountLoading(true);
+    try {
+      const account = await requestMemberAccount({ action: 'get', userId: profile.id });
+      setAccountEmail(account.email);
+      setAccountEmailDraft(account.email);
+    } catch (error) {
+      setAccountProfile(null);
+      setError(errorText(error));
+    } finally {
+      setAccountLoading(false);
+    }
+  };
+
+  const closeAccountEditor = () => {
+    setAccountProfile(null);
+    setAccountEmailDraft('');
+    setAccountPasswordDraft('');
+    setAccountPasswordConfirm('');
+  };
+
+  const saveAccount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!accountProfile) return;
+
+    const email = accountEmailDraft.trim();
+    const emailChanged = email !== accountEmail;
+    const passwordChanged = accountPasswordDraft.length > 0;
+    if (passwordChanged && accountPasswordDraft.length < 8) {
+      setError('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (passwordChanged && accountPasswordDraft !== accountPasswordConfirm) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+    if (!emailChanged && !passwordChanged) {
+      setError('No hay cambios para guardar.');
+      return;
+    }
+
+    setAccountSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await requestMemberAccount({
+        action: 'update',
+        userId: accountProfile.id,
+        ...(emailChanged ? { email } : {}),
+        ...(passwordChanged ? { password: accountPasswordDraft } : {}),
+      });
+      setAccountEmail(email);
+      setAccountEmailDraft(email);
+      setAccountPasswordDraft('');
+      setAccountPasswordConfirm('');
+      setAccountProfile(null);
+      setNotice(
+        [
+          emailChanged ? 'Correo actualizado inmediatamente.' : '',
+          passwordChanged ? 'Contraseña actualizada.' : '',
+        ].filter(Boolean).join(' '),
+      );
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setAccountSaving(false);
+    }
+  };
+
+  const changeMembershipStatus = async (membership: Membership) => {
+    const nextStatus: Membership['status'] =
+      membership.status === 'active' ? 'paused' : 'active';
+
+    if (nextStatus === 'active' && membershipIsExpired(membership)) {
+      setError('Esta membresía venció. Asígnale una renovación desde la sección Membresías.');
+      return;
+    }
+
+    setChangingMembershipId(membership.id);
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('memberships')
+        .update({ status: nextStatus })
+        .eq('id', membership.id);
+      if (error) throw error;
+      setNotice(nextStatus === 'active' ? 'Membresía activada.' : 'Membresía desactivada.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(membershipToggleError(error));
+    } finally {
+      setChangingMembershipId('');
+    }
+  };
+
+  const membershipsByUser = new Map<string, Membership[]>();
+  for (const membership of memberships) {
+    const current = membershipsByUser.get(membership.user_id) ?? [];
+    current.push(membership);
+    membershipsByUser.set(membership.user_id, current);
+  }
+
   return (
     <>
-      <PageIntro title="Socios registrados" description="Consulta perfiles y corrige nombres. El rol de administrador se controla desde Supabase." />
+      <PageIntro
+        title="Socios registrados"
+        description="Edita los datos de acceso y administra la membresía de cada socio."
+      />
       {error && <ErrorBanner message={error} />}
       {notice && <Notice>{notice}</Notice>}
+      {accountProfile && (
+        <form className="editor-card" onSubmit={saveAccount}>
+          <div className="editor-heading">
+            <h3>Acceso de {accountProfile.full_name || 'socio'}</h3>
+            <button className="text-button" onClick={closeAccountEditor} type="button">Cancelar</button>
+          </div>
+          {accountLoading ? <LoadingState /> : (
+            <>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Correo electrónico</span>
+                  <input
+                    autoComplete="email"
+                    onChange={(event) => setAccountEmailDraft(event.target.value)}
+                    required
+                    type="email"
+                    value={accountEmailDraft}
+                  />
+                </label>
+                <label className="field">
+                  <span>Nueva contraseña (opcional)</span>
+                  <input
+                    autoComplete="new-password"
+                    minLength={8}
+                    onChange={(event) => setAccountPasswordDraft(event.target.value)}
+                    placeholder="Deja vacío para conservarla"
+                    type="password"
+                    value={accountPasswordDraft}
+                  />
+                </label>
+                {accountPasswordDraft && (
+                  <label className="field">
+                    <span>Confirmar nueva contraseña</span>
+                    <input
+                      autoComplete="new-password"
+                      onChange={(event) => setAccountPasswordConfirm(event.target.value)}
+                      required
+                      type="password"
+                      value={accountPasswordConfirm}
+                    />
+                  </label>
+                )}
+              </div>
+              <p className="security-note">
+                El correo se cambia inmediatamente. La contraseña actual nunca se muestra; si la cambias, comparte la nueva contraseña con el socio de forma segura.
+              </p>
+              <button className="button button-primary" disabled={accountSaving} type="submit">
+                {accountSaving ? 'Guardando…' : 'Guardar acceso'}
+              </button>
+            </>
+          )}
+        </form>
+      )}
       {loading ? <LoadingState /> : profiles.length === 0 ? <EmptyState>No hay perfiles registrados.</EmptyState> : (
         <div className="table-card">
           <div className="table-scroll">
             <table>
-              <thead><tr><th>Socio</th><th>ID de usuario</th><th>Rol</th><th>Registro</th><th /></tr></thead>
+              <thead><tr><th>Socio</th><th>ID de usuario</th><th>Rol</th><th>Membresía</th><th>Registro</th><th /></tr></thead>
               <tbody>
-                {profiles.map((profile) => (
-                  <tr key={profile.id}>
-                    <td>
-                      {editingId === profile.id ? (
-                        <input className="inline-input" onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} />
-                      ) : <strong>{profile.full_name || 'Sin nombre'}</strong>}
-                    </td>
-                    <td className="id-cell">{profile.id}</td>
-                    <td><StatusPill value={profile.role === 'admin' ? 'Admin' : 'Socio'} positive={profile.role === 'admin'} /></td>
-                    <td>{formatDate(profile.created_at)}</td>
-                    <td className="row-actions">
-                      {editingId === profile.id ? (
-                        <>
-                          <button className="text-button" onClick={() => void saveName(profile.id)} type="button">Guardar</button>
-                          <button className="text-button" onClick={() => setEditingId('')} type="button">Cancelar</button>
-                        </>
-                      ) : (
-                        <button className="text-button" onClick={() => { setEditingId(profile.id); setNameDraft(profile.full_name); }} type="button">Editar nombre</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {profiles.map((profile) => {
+                  const membership = currentMembershipForUser(membershipsByUser.get(profile.id) ?? []);
+                  const membershipExpired = membership ? membershipIsExpired(membership) : false;
+                  const canDeactivate = Boolean(membership && membership.status === 'active');
+                  const canActivate = Boolean(
+                    membership
+                    && membership.status !== 'active'
+                    && membership.status !== 'expired'
+                    && !membershipEndedByDate(membership),
+                  );
+                  return (
+                    <tr key={profile.id}>
+                      <td>
+                        {editingId === profile.id ? (
+                          <input className="inline-input" onChange={(event) => setNameDraft(event.target.value)} value={nameDraft} />
+                        ) : <strong>{profile.full_name || 'Sin nombre'}</strong>}
+                      </td>
+                      <td className="id-cell">{profile.id}</td>
+                      <td><StatusPill value={profile.role === 'admin' ? 'Admin' : 'Socio'} positive={profile.role === 'admin'} /></td>
+                      <td>
+                        {profile.role !== 'member' ? '—' : membership ? (
+                          <div className="membership-cell">
+                            <StatusPill
+                              value={membershipExpired ? 'Vencida' : membershipStatusLabels[membership.status]}
+                              positive={membership.status === 'active' && !membershipExpired}
+                            />
+                            <span className="cell-subtitle">
+                              Hasta {formatDate(membership.ends_at)}
+                            </span>
+                            {(canActivate || canDeactivate) && (
+                              <button
+                                className="membership-toggle"
+                                disabled={changingMembershipId === membership.id}
+                                onClick={() => void changeMembershipStatus(membership)}
+                                type="button"
+                              >
+                                {changingMembershipId === membership.id
+                                  ? 'Actualizando…'
+                                  : canDeactivate
+                                    ? 'Desactivar membresía'
+                                    : 'Activar membresía'}
+                              </button>
+                            )}
+                          </div>
+                        ) : 'Sin membresía'}
+                      </td>
+                      <td>{formatDate(profile.created_at)}</td>
+                      <td className="row-actions">
+                        {editingId === profile.id ? (
+                          <>
+                            <button className="text-button" onClick={() => void saveName(profile.id)} type="button">Guardar</button>
+                            <button className="text-button" onClick={() => setEditingId('')} type="button">Cancelar</button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="text-button"
+                              onClick={() => { setEditingId(profile.id); setNameDraft(profile.full_name); }}
+                              type="button"
+                            >
+                              Editar nombre
+                            </button>
+                            {profile.role === 'member' && (
+                              <button
+                                className="text-button"
+                                onClick={() => void openAccountEditor(profile)}
+                                type="button"
+                              >
+                                Correo / contraseña
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       )}
-      <p className="security-note">Por seguridad, este panel no cambia roles ni accede a contraseñas o datos internos de Auth.</p>
+      <p className="security-note">
+        Activa o desactiva la membresía de cada socio desde esta lista. Las membresías vencidas o los socios sin plan se asignan o renuevan desde la sección Membresías. Los cambios de correo y contraseña usan una función protegida; los roles siguen controlados desde Supabase.
+      </p>
     </>
   );
 }

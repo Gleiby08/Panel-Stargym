@@ -16,10 +16,11 @@ Never put a Supabase `service_role` or secret key in this browser app. Promote a
 - Overview counts for profiles, plans, active memberships, and active classes.
 - Create, edit, publish, and deactivate USD membership plans.
 - Edit Pago Móvil receiver details and the manual BCV exchange rate.
-- View member profiles and edit display names.
+- View member profiles, edit names and emails, and set a new password through the protected Supabase Edge Function.
+- Activate or pause an existing membership directly from the member list.
 - Create memberships and update their status.
 - Create, edit, activate, deactivate, and delete workout routines available to members.
 - Create and edit classes.
 - Review reservations and change their status.
 
-Roles remain controlled from the Supabase SQL Editor. The panel does not access passwords or manage Supabase Auth users. Mobile class and reservation screens still use demo content until connected to these tables. Payment receipts are sent manually through WhatsApp and are not stored in Supabase.
+Roles remain controlled from the Supabase SQL Editor. Existing passwords are never readable; an administrator can only set a new one. Auth changes use the `admin-manage-member-account` Edge Function, which must be deployed to the same Supabase project. Never add a service or secret key to this browser app. Mobile class and reservation screens still use demo content until connected to these tables. Payment receipts are sent manually through WhatsApp and are not stored in Supabase.
