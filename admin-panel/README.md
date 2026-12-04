@@ -17,7 +17,7 @@ Never put a Supabase `service_role` or secret key in this browser app. Promote a
 - Create, edit, publish, and deactivate USD membership plans.
 - Edit Pago Móvil receiver details and the manual BCV exchange rate.
 - View member profiles, edit names and emails, and set a new password through the protected Supabase Edge Function.
-- Activate or pause an existing membership directly from the member list.
+- Assign, activate, or pause a membership directly from the member list.
 - Create memberships and update their status.
 - Create, edit, activate, deactivate, and delete workout routines available to members.
 - Create and edit classes.
