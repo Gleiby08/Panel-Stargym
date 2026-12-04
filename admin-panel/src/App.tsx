@@ -60,7 +60,21 @@ const sectionInfo: Record<AdminSection, { title: string; description: string }> 
 };
 
 function errorText(error: unknown) {
-  return error instanceof Error ? error.message : 'Ocurrió un error inesperado.';
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+
+  if (typeof error === 'object' && error !== null) {
+    const message = 'message' in error ? error.message : null;
+    const code = 'code' in error ? error.code : null;
+    if (typeof message === 'string' && message.trim()) {
+      return typeof code === 'string' && code.trim()
+        ? `${message} (${code})`
+        : message;
+    }
+    if (typeof code === 'string' && code.trim()) return `Código de error: ${code}`;
+  }
+
+  return 'Ocurrió un error inesperado.';
 }
 
 function formatDate(value: string | null) {
