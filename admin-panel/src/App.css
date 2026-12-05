@@ -779,7 +779,13 @@ td strong {
     gap: 6px;
     margin-top: 13px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
     padding-bottom: 3px;
+  }
+
+  .sidebar-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .nav-item {
@@ -825,6 +831,23 @@ td strong {
     border-radius: 20px;
     font-size: 20px;
   }
+
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field-wide {
+    grid-column: auto;
+  }
+
+  .table-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  th,
+  td {
+    padding: 10px 12px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -868,5 +891,18 @@ td strong {
 
   .editor-card {
     padding: 15px;
+  }
+
+  .editor-heading {
+    flex-wrap: wrap;
+  }
+
+  .editor-card > .button {
+    width: 100%;
+  }
+
+  .welcome-panel {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
