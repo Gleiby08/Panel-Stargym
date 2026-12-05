@@ -364,6 +364,7 @@
 
 .page-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 19px;
   padding-top: 25px;
 }
@@ -514,6 +515,8 @@
 
 .editor-card,
 .table-card {
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 17px;
   background: var(--surface);
