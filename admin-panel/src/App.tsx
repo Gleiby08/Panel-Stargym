@@ -8,8 +8,10 @@ import type {
   GymClass,
   Membership,
   MembershipPlan,
+  MemberTag,
   MobilePaymentSettings,
   Profile,
+  ProfileTag,
   WorkoutRoutine,
 } from './types';
 import './App.css';
@@ -24,6 +26,7 @@ const navigation: { id: AdminSection; label: string; short: string }[] = [
   { id: 'classes', label: 'Clases', short: 'CL' },
   { id: 'reservations', label: 'Reservas', short: 'RV' },
   { id: 'coupons', label: 'Cupones', short: 'CP' },
+  { id: 'tags', label: 'Etiquetas', short: 'ET' },
 ];
 
 const sectionInfo: Record<AdminSection, { title: string; description: string }> = {
@@ -62,6 +65,10 @@ const sectionInfo: Record<AdminSection, { title: string; description: string }> 
   coupons: {
     title: 'Cupones',
     description: 'Crea y administra códigos de descuento para los socios.',
+  },
+  tags: {
+    title: 'Etiquetas',
+    description: 'Crea etiquetas y asígnalas a los socios.',
   },
 };
 
@@ -309,6 +316,7 @@ function App() {
       {section === 'classes' && <ClassesPage />}
       {section === 'reservations' && <ReservationsPage />}
       {section === 'coupons' && <CouponsPage />}
+      {section === 'tags' && <TagsPage />}
     </AdminShell>
   );
 }
@@ -2578,6 +2586,269 @@ function CouponsPage() {
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TagsPage() {
+  const [tags, setTags] = useState<MemberTag[]>([]);
+  const [profileTags, setProfileTags] = useState<ProfileTag[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [tagName, setTagName] = useState('');
+  const [tagColor, setTagColor] = useState('#7540c9');
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [selectedTagId, setSelectedTagId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadData = useCallback(async () => {
+    try {
+      const client = getSupabaseClient();
+      const [tagsResult, profileTagsResult, profilesResult] = await Promise.all([
+        client.from('member_tags').select('*').order('created_at', { ascending: false }),
+        client.from('profile_tags').select('*').order('created_at', { ascending: false }),
+        client.from('profiles').select('id, full_name, role, created_at').order('full_name'),
+      ]);
+      if (tagsResult.error) throw tagsResult.error;
+      if (profileTagsResult.error) throw profileTagsResult.error;
+      if (profilesResult.error) throw profilesResult.error;
+      setError('');
+      setTags((tagsResult.data ?? []) as MemberTag[]);
+      setProfileTags((profileTagsResult.data ?? []) as ProfileTag[]);
+      setProfiles((profilesResult.data ?? []) as Profile[]);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, reloadKey]);
+
+  const createTag = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanName = tagName.trim();
+    if (!cleanName) {
+      setError('Escribe un nombre para la etiqueta.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('member_tags')
+        .insert({ name: cleanName, color: tagColor });
+      if (error) throw error;
+      setTagName('');
+      setNotice('Etiqueta creada.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      const message = errorText(error);
+      setError(
+        message.includes('duplicate key') || message.includes('23505')
+          ? 'Ya existe una etiqueta con ese nombre.'
+          : message,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const assignTag = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedUserId || !selectedTagId) return;
+
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('profile_tags')
+        .insert({ user_id: selectedUserId, tag_id: selectedTagId });
+      if (error) throw error;
+      setNotice('Etiqueta asignada al socio.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      const message = errorText(error);
+      setError(
+        message.includes('duplicate key') || message.includes('23505')
+          ? 'Este socio ya tiene esa etiqueta.'
+          : message,
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeTagFromUser = async (profileTagId: string) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('profile_tags')
+        .delete()
+        .eq('id', profileTagId);
+      if (error) throw error;
+      setNotice('Etiqueta quitada del socio.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const deleteTag = async (tagId: string) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('member_tags')
+        .delete()
+        .eq('id', tagId);
+      if (error) throw error;
+      if (selectedTagId === tagId) setSelectedTagId('');
+      setNotice('Etiqueta eliminada.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const tagsById = new Map(tags.map((tag) => [tag.id, tag]));
+  const profileNames = new Map(profiles.map((profile) => [profile.id, profile.full_name || profile.id]));
+
+  return (
+    <>
+      <PageIntro title="Etiquetas de socios" description="Crea etiquetas personalizadas y asígnalas a cualquier socio." />
+      {error && <ErrorBanner message={error} />}
+      {notice && <Notice>{notice}</Notice>}
+
+      <form className="editor-card" onSubmit={createTag}>
+        <div className="editor-heading"><h3>Nueva etiqueta</h3></div>
+        <div className="form-grid">
+          <label className="field">
+            <span>Nombre</span>
+            <input
+              maxLength={40}
+              onChange={(event) => setTagName(event.target.value)}
+              placeholder="Ej: VIP, Principiante, Mañana"
+              required
+              value={tagName}
+            />
+          </label>
+          <label className="field">
+            <span>Color</span>
+            <input
+              onChange={(event) => setTagColor(event.target.value)}
+              type="color"
+              value={tagColor}
+            />
+          </label>
+        </div>
+        <button className="button button-primary" disabled={saving} type="submit">
+          {saving ? 'Guardando…' : 'Crear etiqueta'}
+        </button>
+        {tags.length > 0 && (
+          <div className="tag-list">
+            {tags.map((tag) => (
+              <span className="tag-chip" key={tag.id} style={{ borderColor: tag.color }}>
+                <span className="tag-dot" style={{ background: tag.color }} />
+                <span>{tag.name}</span>
+                <button
+                  aria-label={`Eliminar etiqueta ${tag.name}`}
+                  className="tag-remove-btn"
+                  onClick={() => void deleteTag(tag.id)}
+                  type="button"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </form>
+
+      <form className="editor-card" onSubmit={assignTag}>
+        <div className="editor-heading"><h3>Asignar etiqueta a un socio</h3></div>
+        <div className="form-grid">
+          <label className="field">
+            <span>Socio</span>
+            <select onChange={(event) => setSelectedUserId(event.target.value)} required value={selectedUserId}>
+              <option value="">Selecciona un socio</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.full_name || profile.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Etiqueta</span>
+            <select onChange={(event) => setSelectedTagId(event.target.value)} required value={selectedTagId}>
+              <option value="">Selecciona una etiqueta</option>
+              {tags.map((tag) => (
+                <option key={tag.id} value={tag.id}>
+                  {tag.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <button className="button button-primary" disabled={saving || profiles.length === 0 || tags.length === 0} type="submit">
+          {saving ? 'Asignando…' : 'Asignar etiqueta'}
+        </button>
+      </form>
+
+      {loading ? <LoadingState /> : profileTags.length === 0 ? <EmptyState>Aún no hay etiquetas asignadas a socios.</EmptyState> : (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Socio</th>
+                  <th>Etiqueta</th>
+                  <th>Asignada</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {profileTags.map((assignment) => {
+                  const tag = tagsById.get(assignment.tag_id);
+                  return (
+                    <tr key={assignment.id}>
+                      <td><strong>{profileNames.get(assignment.user_id) ?? assignment.user_id}</strong></td>
+                      <td>
+                        {tag ? (
+                          <span className="tag-chip" style={{ borderColor: tag.color }}>
+                            <span className="tag-dot" style={{ background: tag.color }} />
+                            <span>{tag.name}</span>
+                          </span>
+                        ) : assignment.tag_id}
+                      </td>
+                      <td>{formatDate(assignment.created_at)}</td>
+                      <td>
+                        <button className="text-button" onClick={() => void removeTagFromUser(assignment.id)} type="button">
+                          Quitar
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
