@@ -7,7 +7,8 @@ export type AdminSection =
   | 'memberships'
   | 'classes'
   | 'reservations'
-  | 'coupons';
+  | 'coupons'
+  | 'tags';
 
 export type Profile = {
   id: string;
@@ -92,5 +93,19 @@ export type Coupon = {
   expires_at: string | null;
   is_active: boolean;
   apply_to_all: boolean;
+  created_at: string;
+};
+
+export type MemberTag = {
+  id: string;
+  name: string;
+  color: string;
+  created_at: string;
+};
+
+export type ProfileTag = {
+  id: string;
+  user_id: string;
+  tag_id: string;
   created_at: string;
 };
