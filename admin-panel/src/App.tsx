@@ -140,6 +140,13 @@ function toLocalDateTimeInput(value: string | Date) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('stargym-admin-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -147,6 +154,17 @@ function App() {
   const [authError, setAuthError] = useState('');
   const [profileError, setProfileError] = useState('');
   const [section, setSection] = useState<AdminSection>('overview');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('stargym-admin-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -278,6 +296,8 @@ function App() {
       setSection={setSection}
       profile={profile}
       email={session.user.email ?? ''}
+      theme={theme}
+      onToggleTheme={toggleTheme}
       onSignOut={signOut}
     >
       {section === 'overview' && <OverviewPage />}
@@ -397,6 +417,8 @@ function AdminShell({
   setSection,
   profile,
   email,
+  theme,
+  onToggleTheme,
   onSignOut,
   children,
 }: {
@@ -404,6 +426,8 @@ function AdminShell({
   setSection: (section: AdminSection) => void;
   profile: Profile;
   email: string;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
   onSignOut: () => void;
   children: ReactNode;
 }) {
@@ -482,7 +506,17 @@ function AdminShell({
               <p className="muted-copy">{info.description}</p>
             </div>
           </div>
-          <div className="topbar-status"><span /> Backend conectado</div>
+          <div className="topbar-actions">
+            <button
+              aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              className="theme-toggle-button"
+              onClick={onToggleTheme}
+              type="button"
+            >
+              {theme === 'dark' ? '☀ Claro' : '🌙 Oscuro'}
+            </button>
+            <div className="topbar-status"><span /> Backend conectado</div>
+          </div>
         </header>
         <section className="page-content">{children}</section>
       </main>

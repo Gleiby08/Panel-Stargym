@@ -23,6 +23,22 @@
   font-size: 14px;
 }
 
+:root[data-theme='dark'] {
+  color: #f6f2f9;
+  background: #0c0912;
+
+  --purple: #9b6aff;
+  --purple-soft: #261d38;
+  --green: #a8e66d;
+  --green-soft: #1d2d18;
+  --ink: #f6f2f9;
+  --muted: #a59cab;
+  --surface: #15111c;
+  --surface-soft: #211a2b;
+  --border: #342a40;
+  --shadow: 0 16px 48px #00000066;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -31,6 +47,8 @@ body {
   min-width: 360px;
   min-height: 100vh;
   margin: 0;
+  background: var(--surface-soft);
+  color: var(--ink);
 }
 
 button,
