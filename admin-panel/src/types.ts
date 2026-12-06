@@ -91,5 +91,6 @@ export type Coupon = {
   uses_count: number;
   expires_at: string | null;
   is_active: boolean;
+  apply_to_all: boolean;
   created_at: string;
 };

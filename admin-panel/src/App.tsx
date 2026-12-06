@@ -2176,6 +2176,7 @@ type CouponDraft = {
   max_uses: string;
   expires_at: string;
   is_active: boolean;
+  apply_to_all: boolean;
 };
 
 const emptyCouponDraft: CouponDraft = {
@@ -2186,6 +2187,7 @@ const emptyCouponDraft: CouponDraft = {
   max_uses: '',
   expires_at: '',
   is_active: true,
+  apply_to_all: false,
 };
 
 function generateCouponCode() {
@@ -2237,6 +2239,7 @@ function CouponsPage() {
       max_uses: coupon.max_uses === null ? '' : String(coupon.max_uses),
       expires_at: coupon.expires_at ? toLocalDateTimeInput(coupon.expires_at) : '',
       is_active: coupon.is_active,
+      apply_to_all: Boolean(coupon.apply_to_all),
     });
     setNotice('');
     setError('');
@@ -2282,6 +2285,7 @@ function CouponsPage() {
         max_uses: maxUses,
         expires_at: draft.expires_at ? new Date(draft.expires_at).toISOString() : null,
         is_active: draft.is_active,
+        apply_to_all: draft.apply_to_all,
       };
       const client = getSupabaseClient();
       const { error } = editingId
@@ -2314,6 +2318,27 @@ function CouponsPage() {
         .eq('id', coupon.id);
       if (error) throw error;
       setNotice(coupon.is_active ? 'Cupón desactivado.' : 'Cupón activado.');
+      setLoading(true);
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+
+  const toggleApplyToAll = async (coupon: Coupon) => {
+    setError('');
+    setNotice('');
+    try {
+      const { error } = await getSupabaseClient()
+        .from('coupons')
+        .update({ apply_to_all: !coupon.apply_to_all })
+        .eq('id', coupon.id);
+      if (error) throw error;
+      setNotice(
+        !coupon.apply_to_all
+          ? 'Cupón activado automáticamente para todos los usuarios.'
+          : 'Cupón cambiado a solo por código.',
+      );
       setLoading(true);
       setReloadKey((key) => key + 1);
     } catch (error) {
@@ -2429,6 +2454,14 @@ function CouponsPage() {
             />
             <span>Cupón activo</span>
           </label>
+          <label className="check-field">
+            <input
+              checked={draft.apply_to_all}
+              onChange={(event) => setDraft({ ...draft, apply_to_all: event.target.checked })}
+              type="checkbox"
+            />
+            <span>Aplicar automáticamente a todos los usuarios</span>
+          </label>
         </div>
         <button className="button button-primary" disabled={saving} type="submit">
           {saving ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear cupón'}
@@ -2453,6 +2486,7 @@ function CouponsPage() {
                   <tr key={coupon.id}>
                     <td>
                       <strong>{coupon.code}</strong>
+                      {coupon.apply_to_all && <span className="cell-subtitle">Automático para todos</span>}
                       {coupon.description && <span className="cell-subtitle">{coupon.description}</span>}
                     </td>
                     <td>
@@ -2467,6 +2501,9 @@ function CouponsPage() {
                       <button className="text-button" onClick={() => startEdit(coupon)} type="button">Editar</button>
                       <button className="text-button" onClick={() => void toggleActive(coupon)} type="button">
                         {coupon.is_active ? 'Desactivar' : 'Activar'}
+                      </button>
+                      <button className="text-button" onClick={() => void toggleApplyToAll(coupon)} type="button">
+                        {coupon.apply_to_all ? 'Solo por código' : 'Aplicar a todos'}
                       </button>
                       <button className="text-button" onClick={() => void deleteCoupon(coupon)} type="button">Eliminar</button>
                     </td>
