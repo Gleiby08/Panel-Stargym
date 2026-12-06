@@ -100,6 +100,7 @@ export type MemberTag = {
   id: string;
   name: string;
   color: string;
+  icon_url: string | null;
   created_at: string;
 };
 

@@ -3,13 +3,20 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  AppState,
+  Image,
   ImageBackground,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -19,10 +26,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
+import MaskedView from '@react-native-masked-view/masked-view';
 import { getSupabaseClient, isSupabaseConfigured } from './lib/supabase';
 
 const darkColors = {
@@ -55,6 +65,8 @@ type ThemeContextValue = {
   setLanguage: (language: Language) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (enabled: boolean) => void;
+  notify: (title: string, message?: string) => void;
+  openCouponsModal: () => void;
 };
 
 const lightColors: ThemeColors = {
@@ -86,6 +98,8 @@ const ThemeContext = createContext<ThemeContextValue>({
   setLanguage: () => {},
   notificationsEnabled: true,
   setNotificationsEnabled: () => {},
+  notify: () => {},
+  openCouponsModal: () => {},
 });
 
 function useAppTheme() {
@@ -116,6 +130,8 @@ type AuthMode = 'welcome' | 'login' | 'register';
 type AuthCredentials = {
   mode: 'login' | 'register';
   fullName: string;
+  phone: string;
+  birthDate: string;
   email: string;
   password: string;
 };
@@ -145,15 +161,26 @@ const translations = {
     registerSubtitle: 'Únete a Stargym y entrena a tu manera.',
     loginSubtitle: 'Inicia sesión para continuar tu progreso.',
     name: 'NOMBRE',
+    phone: 'TELÉFONO',
+    birthDate: 'FECHA DE NACIMIENTO',
     email: 'CORREO ELECTRÓNICO',
     password: 'CONTRASEÑA',
     confirmPassword: 'CONFIRMAR CONTRASEÑA',
     yourName: 'Tu nombre',
+    phonePlaceholder: '+58 412 5898964',
+    birthDatePlaceholder: 'DD/MM/AAAA',
     emailPlaceholder: 'nombre@correo.com',
     passwordHint: 'Mínimo 8 caracteres',
     passwordPlaceholder: 'Tu contraseña',
     repeatPassword: 'Repite tu contraseña',
     nameRequired: 'Escribe tu nombre para continuar.',
+    invalidPhone: 'Introduce un número de teléfono válido.',
+    invalidBirthDate: 'Introduce una fecha de nacimiento válida (DD/MM/AAAA).',
+    phoneAlreadyLinked: 'Teléfono ya vinculado con otra cuenta.',
+    nameAlreadyLinked: 'Este nombre ya está vinculado con otra cuenta.',
+    emailAlreadyLinked: 'Este correo ya está vinculado con otra cuenta.',
+    accountCreatedTitle: '¡Cuenta creada!',
+    accountCreatedMessage: 'Su cuenta ha sido creada exitosamente.',
     invalidEmail: 'Introduce un correo electrónico válido.',
     passwordMin: 'La contraseña debe tener al menos 8 caracteres.',
     passwordRequired: 'Escribe tu contraseña.',
@@ -175,10 +202,12 @@ const translations = {
     workoutTitle: 'Un paso más\ncerca de tu meta.',
     viewWorkout: 'Ver entrenamiento',
     membership: 'MEMBRESÍA',
-    membershipBlack: 'Stargym Black',
+    membershipActiveStatus: 'Activa',
+    membershipInactive: 'Inactiva',
+    membershipChecking: 'Verificando...',
+    membershipUnavailable: 'No se pudo verificar',
     viewPass: 'Ver pase de acceso',
     passTitle: 'Tu pase Stargym',
-    passDetails: 'Membresía activa · Acceso ilimitado',
     yourWeek: 'Tu semana',
     consistency: 'La constancia se nota.',
     days: 'DÍAS',
@@ -208,12 +237,27 @@ const translations = {
     goodDay: 'HOY ES UN BUEN DÍA',
     routinesTitle: 'Rutinas',
     routinesSubtitle: 'Entrena a tu ritmo, avanza a tu manera.',
-    todaysPlan: 'PLAN DE HOY',
-    fullBody: 'Full body\nfuerza y control.',
-    intermediateWorkout: '45 min  ·  Nivel intermedio',
-    progress: 'Tu progreso',
-    workouts: 'Entrenamientos',
-    thisMonth: 'Este mes',
+    workoutForDay: 'PLAN DEL DÍA',
+    chooseWorkoutDay: 'PLAN SEMANAL',
+    chooseRoutine: 'Elige una rutina',
+    chooseRoutineForDay: 'Selecciona una rutina para este día.',
+    routineDuration: 'Duración (minutos)',
+    remainingTime: 'Tiempo restante',
+    timerStart: 'Iniciar',
+    timerPause: 'Pausar',
+    timerResume: 'Reanudar',
+    timerReset: 'Reiniciar',
+    timerRunning: 'Entrenamiento en curso',
+    timerPaused: 'Entrenamiento pausado',
+    timerCompleted: '¡Tiempo completado!',
+    timerReady: 'Listo para iniciar',
+    restDay: 'Día de descanso',
+    timerNeedsRoutine: 'Elige una rutina para iniciar el temporizador.',
+    invalidDuration: 'Introduce una duración entre 1 y 240 minutos.',
+    workoutPlanLoading: 'Cargando tu plan semanal...',
+    workoutPlanLoadError: 'No se pudo cargar tu plan o la lista de rutinas.',
+    workoutCatalogEmpty: 'No hay rutinas activas disponibles en este momento.',
+    workoutPlanSaveError: 'No se pudo guardar el plan en este dispositivo.',
     yourAccount: 'TU CUENTA',
     memberSince: 'Socio desde enero de 2024',
     activeMembership: 'MEMBRESÍA ACTIVA',
@@ -223,6 +267,7 @@ const translations = {
     whatsappTitle: 'Atención por WhatsApp',
     whatsappDescription: 'Escríbenos y te ayudaremos con tus consultas.',
     whatsappCta: 'Escribir por WhatsApp',
+    supportShort: 'Soporte',
     whatsappMessage: 'Hola, necesito ayuda con mi membresía de Stargym.',
     whatsappUnavailable: 'No se pudo abrir WhatsApp',
     whatsappErrorDetails: 'Inténtalo de nuevo o escríbenos al número indicado.',
@@ -239,10 +284,52 @@ const translations = {
     english: 'English',
     profileInformation: 'Datos del perfil',
     editProfile: 'Editar perfil',
-    profileDescription: 'Actualiza tu nombre y correo.',
+    profileDescription: 'Actualiza tu foto, portada, nombre y datos personales.',
+    notRegistered: 'Sin registrar',
+    profilePhoneLabel: 'Teléfono',
+    profileBirthDateLabel: 'Fecha de nacimiento',
+    updatePersonalData: 'Actualizar datos',
+    completePersonalData: 'Completar datos',
+    profilePhoto: 'Foto de perfil',
+    changePhoto: 'Cambiar foto',
+    choosePhotoSource: 'Elige cómo actualizar tu foto de perfil.',
+    coverPhoto: 'Foto de portada',
+    addCover: 'Agregar portada',
+    changeCover: 'Cambiar portada',
+    chooseCoverSource: 'Elige cómo actualizar tu foto de portada.',
+    removeCover: 'Quitar portada',
+    chooseFromLibrary: 'Elegir de la galería',
+    takePhoto: 'Tomar foto',
+    removePhoto: 'Quitar foto',
+    cancel: 'Cancelar',
+    photoPermissionTitle: 'Permiso necesario',
+    photoLibraryPermissionDenied: 'Autoriza el acceso a tus fotos para elegir una imagen de perfil.',
+    cameraPermissionDenied: 'Autoriza el acceso a la cámara para tomar tu foto de perfil.',
+    photoUpdateFailed: 'No se pudo actualizar tu foto de perfil. Inténtalo de nuevo.',
     saveChanges: 'Guardar cambios',
+    savingProfile: 'Guardando...',
     saved: 'Cambios guardados',
-    savedDescription: 'Tu perfil se actualizó en esta sesión.',
+    savedDescription: 'Tu perfil se guardó en tu cuenta.',
+    photoUpdatedNotification: 'Tu foto se actualizó correctamente.',
+    photoRemovedNotification: 'La foto se quitó de tu perfil.',
+    redeemCoupon: 'Canjear cupón',
+    redeemCouponSubtitle: 'Ingresa tu código promocional para aplicarlo a tu cuenta.',
+    couponCodeLabel: 'CÓDIGO DEL CUPÓN',
+    couponCodePlaceholder: 'EJ: STARGYM20',
+    redeemCouponAction: 'Canjear cupón',
+    redeemingCoupon: 'Canjeando...',
+    couponRequired: 'Escribe un código de cupón.',
+    couponNotFound: 'Ese código de cupón no existe.',
+    couponInactive: 'Este cupón está desactivado.',
+    couponExpired: 'Este cupón ya venció.',
+    couponMaxUses: 'Este cupón alcanzó su límite de usos.',
+    couponAlreadyRedeemed: 'Ya canjeaste este cupón anteriormente.',
+    couponRedeemedTitle: '¡Cupón canjeado!',
+    couponRedeemFailed: 'No se pudo canjear el cupón. Inténtalo de nuevo.',
+    activeCouponLabel: 'Último cupón canjeado',
+    newVersionTitle: '¡Nueva versión disponible!',
+    newVersionMessage: 'La versión {version} ya está disponible.',
+    profileSaveFailed: 'No se pudo guardar tu perfil. Inténtalo de nuevo.',
     notificationDisabled: 'Notificaciones desactivadas',
     noNewNotifications: 'No tienes notificaciones nuevas.',
     reserved: '¡Plaza reservada!',
@@ -250,6 +337,12 @@ const translations = {
     reservationConfirmed: 'está confirmado.',
     todayLabel: 'HOY',
     workoutsShort: 'min',
+    ourPurpose: 'NUESTRO PROPÓSITO',
+    missionVisionTitle: 'Misión y Visión',
+    missionTitle: 'Misión',
+    missionBody: 'Acompañar a cada socio a entrenar con constancia, técnica y bienestar integral, ofreciendo espacios y rutinas accesibles para alcanzar sus metas.',
+    visionTitle: 'Visión',
+    visionBody: 'Ser el gimnasio referente de nuestra comunidad por la cercanía de nuestro equipo, la innovación en el seguimiento y la transformación real de hábitos saludables.',
     plansEyebrow: 'ENCUENTRA TU MEMBRESÍA',
     plansTitle: 'Planes',
     plansSubtitle: 'Elige el ritmo que mejor se adapta a ti.',
@@ -259,7 +352,12 @@ const translations = {
     plansEmptyDetails: 'Los planes oficiales aparecerán aquí cuando Stargym los publique.',
     retry: 'Reintentar',
     perMonth: '/ mes',
+    per3Months: '/ 3 meses',
     perYear: '/ año',
+    planDurationLabel: 'Duración',
+    duration1Month: '1 mes',
+    duration3Months: '3 meses',
+    duration1Year: '1 año',
     choosePlan: 'Continuar al pago',
     paymentTitle: 'Pago Móvil',
     paymentPlanLabel: 'PLAN SELECCIONADO',
@@ -307,15 +405,26 @@ const translations = {
     registerSubtitle: 'Join Stargym and train your way.',
     loginSubtitle: 'Sign in to keep your progress going.',
     name: 'NAME',
+    phone: 'PHONE NUMBER',
+    birthDate: 'DATE OF BIRTH',
     email: 'EMAIL ADDRESS',
     password: 'PASSWORD',
     confirmPassword: 'CONFIRM PASSWORD',
     yourName: 'Your name',
+    phonePlaceholder: '+58 412 5898964',
+    birthDatePlaceholder: 'DD/MM/YYYY',
     emailPlaceholder: 'name@email.com',
     passwordHint: 'At least 8 characters',
     passwordPlaceholder: 'Your password',
     repeatPassword: 'Repeat your password',
     nameRequired: 'Enter your name to continue.',
+    invalidPhone: 'Enter a valid phone number.',
+    invalidBirthDate: 'Enter a valid date of birth (DD/MM/YYYY).',
+    phoneAlreadyLinked: 'Phone number already linked to another account.',
+    nameAlreadyLinked: 'This name is already linked to another account.',
+    emailAlreadyLinked: 'This email is already linked to another account.',
+    accountCreatedTitle: 'Account created!',
+    accountCreatedMessage: 'Your account has been created successfully.',
     invalidEmail: 'Enter a valid email address.',
     passwordMin: 'Password must be at least 8 characters.',
     passwordRequired: 'Enter your password.',
@@ -337,10 +446,12 @@ const translations = {
     workoutTitle: 'One step closer\nto your goal.',
     viewWorkout: 'View workout',
     membership: 'MEMBERSHIP',
-    membershipBlack: 'Stargym Black',
+    membershipActiveStatus: 'Active',
+    membershipInactive: 'Inactive',
+    membershipChecking: 'Checking...',
+    membershipUnavailable: 'Unable to verify',
     viewPass: 'View access pass',
     passTitle: 'Your Stargym pass',
-    passDetails: 'Active membership · Unlimited access',
     yourWeek: 'Your week',
     consistency: 'Consistency adds up.',
     days: 'DAYS',
@@ -370,12 +481,27 @@ const translations = {
     goodDay: 'TODAY IS A GOOD DAY',
     routinesTitle: 'Workouts',
     routinesSubtitle: 'Train at your pace. Progress your way.',
-    todaysPlan: "TODAY'S PLAN",
-    fullBody: 'Full body\nstrength & control.',
-    intermediateWorkout: '45 min  ·  Intermediate',
-    progress: 'Your progress',
-    workouts: 'Workouts',
-    thisMonth: 'This month',
+    workoutForDay: 'WORKOUT FOR THE DAY',
+    chooseWorkoutDay: 'WEEKLY PLAN',
+    chooseRoutine: 'Choose a workout',
+    chooseRoutineForDay: 'Select a workout for this day.',
+    routineDuration: 'Duration (minutes)',
+    remainingTime: 'Time remaining',
+    timerStart: 'Start',
+    timerPause: 'Pause',
+    timerResume: 'Resume',
+    timerReset: 'Reset',
+    timerRunning: 'Workout in progress',
+    timerPaused: 'Workout paused',
+    timerCompleted: 'Time is up!',
+    timerReady: 'Ready to start',
+    restDay: 'Rest day',
+    timerNeedsRoutine: 'Choose a workout before starting the timer.',
+    invalidDuration: 'Enter a duration between 1 and 240 minutes.',
+    workoutPlanLoading: 'Loading your weekly plan...',
+    workoutPlanLoadError: "Couldn't load your plan or the workout list.",
+    workoutCatalogEmpty: 'There are no active workouts available right now.',
+    workoutPlanSaveError: "Couldn't save the plan on this device.",
     yourAccount: 'YOUR ACCOUNT',
     memberSince: 'Member since January 2024',
     activeMembership: 'ACTIVE MEMBERSHIP',
@@ -385,6 +511,7 @@ const translations = {
     whatsappTitle: 'WhatsApp support',
     whatsappDescription: 'Send us a message and we will help with your questions.',
     whatsappCta: 'Message us on WhatsApp',
+    supportShort: 'Support',
     whatsappMessage: 'Hi, I need help with my Stargym membership.',
     whatsappUnavailable: 'Could not open WhatsApp',
     whatsappErrorDetails: 'Please try again or message us at the number shown.',
@@ -401,10 +528,52 @@ const translations = {
     english: 'English',
     profileInformation: 'Profile details',
     editProfile: 'Edit profile',
-    profileDescription: 'Update your name and email.',
+    profileDescription: 'Update your photo, cover, name, and personal details.',
+    notRegistered: 'Not set',
+    profilePhoneLabel: 'Phone',
+    profileBirthDateLabel: 'Date of birth',
+    updatePersonalData: 'Update details',
+    completePersonalData: 'Complete details',
+    profilePhoto: 'Profile photo',
+    changePhoto: 'Change photo',
+    choosePhotoSource: 'Choose how to update your profile photo.',
+    coverPhoto: 'Cover photo',
+    addCover: 'Add cover',
+    changeCover: 'Change cover',
+    chooseCoverSource: 'Choose how to update your cover photo.',
+    removeCover: 'Remove cover',
+    chooseFromLibrary: 'Choose from library',
+    takePhoto: 'Take photo',
+    removePhoto: 'Remove photo',
+    cancel: 'Cancel',
+    photoPermissionTitle: 'Permission needed',
+    photoLibraryPermissionDenied: 'Allow access to your photos to choose a profile picture.',
+    cameraPermissionDenied: 'Allow camera access to take your profile picture.',
+    photoUpdateFailed: 'Could not update your profile photo. Please try again.',
     saveChanges: 'Save changes',
+    savingProfile: 'Saving...',
     saved: 'Changes saved',
-    savedDescription: 'Your profile was updated for this session.',
+    savedDescription: 'Your profile was saved to your account.',
+    photoUpdatedNotification: 'Your photo was updated.',
+    photoRemovedNotification: 'The photo was removed from your profile.',
+    redeemCoupon: 'Redeem coupon',
+    redeemCouponSubtitle: 'Enter your promo code to apply it to your account.',
+    couponCodeLabel: 'COUPON CODE',
+    couponCodePlaceholder: 'E.G. STARGYM20',
+    redeemCouponAction: 'Redeem coupon',
+    redeemingCoupon: 'Redeeming...',
+    couponRequired: 'Enter a coupon code.',
+    couponNotFound: 'That coupon code does not exist.',
+    couponInactive: 'This coupon is inactive.',
+    couponExpired: 'This coupon has expired.',
+    couponMaxUses: 'This coupon has reached its usage limit.',
+    couponAlreadyRedeemed: 'You have already redeemed this coupon.',
+    couponRedeemedTitle: 'Coupon redeemed!',
+    couponRedeemFailed: 'Could not redeem the coupon. Please try again.',
+    activeCouponLabel: 'Last redeemed coupon',
+    newVersionTitle: 'New version available!',
+    newVersionMessage: 'Version {version} is now available.',
+    profileSaveFailed: 'Could not save your profile. Please try again.',
     notificationDisabled: 'Notifications are off',
     noNewNotifications: 'You have no new notifications.',
     reserved: 'Spot reserved!',
@@ -412,6 +581,12 @@ const translations = {
     reservationConfirmed: 'is confirmed.',
     todayLabel: 'TODAY',
     workoutsShort: 'min',
+    ourPurpose: 'OUR PURPOSE',
+    missionVisionTitle: 'Mission & Vision',
+    missionTitle: 'Mission',
+    missionBody: 'Support every member in training with consistency, proper technique, and holistic well-being, offering accessible spaces and routines to reach their goals.',
+    visionTitle: 'Vision',
+    visionBody: 'Become our community’s leading gym through attentive coaching, smart progress tracking, and lasting healthy habits.',
     plansEyebrow: 'FIND YOUR MEMBERSHIP',
     plansTitle: 'Plans',
     plansSubtitle: 'Choose the pace that works for you.',
@@ -421,7 +596,12 @@ const translations = {
     plansEmptyDetails: 'Official plans will appear here once Stargym publishes them.',
     retry: 'Try again',
     perMonth: '/ month',
+    per3Months: '/ 3 months',
     perYear: '/ year',
+    planDurationLabel: 'Duration',
+    duration1Month: '1 month',
+    duration3Months: '3 months',
+    duration1Year: '1 year',
     choosePlan: 'Continue to payment',
     paymentTitle: 'Mobile payment',
     paymentPlanLabel: 'SELECTED PLAN',
@@ -453,6 +633,260 @@ type TranslationKey = keyof typeof translations.es;
 
 function translate(language: Language, key: TranslationKey) {
   return translations[language][key];
+}
+
+async function openSupportWhatsApp(t: (key: TranslationKey) => string) {
+  const url = `https://wa.me/${supportWhatsAppNumber}?text=${encodeURIComponent(t('whatsappMessage'))}`;
+  try {
+    await Linking.openURL(url);
+  } catch (error) {
+    console.error('Unable to open Stargym WhatsApp support link.', error);
+    Alert.alert(t('whatsappUnavailable'), t('whatsappErrorDetails'));
+  }
+}
+
+function normalizePhoneNumber(value: string) {
+  return value.replace(/\D/g, '');
+}
+
+function isValidPhoneNumber(value: string) {
+  const digits = normalizePhoneNumber(value);
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+function formatBirthDateInput(value: string) {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+function parseBirthDateToIso(value: string): string | null {
+  const trimmed = value.trim();
+  let day = 0;
+  let month = 0;
+  let year = 0;
+
+  const dmyMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dmyMatch) {
+    day = Number(dmyMatch[1]);
+    month = Number(dmyMatch[2]);
+    year = Number(dmyMatch[3]);
+  } else if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else {
+    return null;
+  }
+
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    candidate.getUTCFullYear() !== year
+    || candidate.getUTCMonth() !== month - 1
+    || candidate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  if (candidate.getTime() >= Date.now()) {
+    return null;
+  }
+
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return `${year}-${mm}-${dd}`;
+}
+
+function formatBirthDateDisplay(isoDate: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+function isDuplicatePhoneError(error: unknown) {
+  if (typeof error !== 'object' || error === null) return false;
+  const message = 'message' in error && typeof error.message === 'string'
+    ? error.message.toLowerCase()
+    : '';
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
+  return (
+    code === '23505'
+    || message.includes('profiles_phone_unique_idx')
+    || (message.includes('duplicate key') && message.includes('phone'))
+  );
+}
+
+type ActiveCoupon = {
+  code: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+};
+
+function applyCouponDiscount(price: number, coupon: ActiveCoupon | null) {
+  if (!coupon) return price;
+  const raw = coupon.discountType === 'percent'
+    ? price * (1 - coupon.discountValue / 100)
+    : price - coupon.discountValue;
+  return Math.max(0, Math.round(raw * 100) / 100);
+}
+
+function isNewerVersion(latest: string, current: string) {
+  const parse = (v: string) =>
+    v.trim().replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const [lMajor = 0, lMinor = 0, lPatch = 0] = parse(latest);
+  const [cMajor = 0, cMinor = 0, cPatch = 0] = parse(current);
+  if (lMajor !== cMajor) return lMajor > cMajor;
+  if (lMinor !== cMinor) return lMinor > cMinor;
+  return lPatch > cPatch;
+}
+
+const currentAppVersion: string = (require('./app.json') as { expo?: { version?: string } })?.expo?.version ?? '1.0.0';
+
+function decodeBase64ToUint8Array(base64: string) {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const byteLength = (clean.length * 3) / 4 - padding;
+  const bytes = new Uint8Array(byteLength);
+  let byteIndex = 0;
+
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = chars.indexOf(clean[i]);
+    const c2 = chars.indexOf(clean[i + 1]);
+    const c3 = chars.indexOf(clean[i + 2]);
+    const c4 = chars.indexOf(clean[i + 3]);
+    const triplet = (c1 << 18) | (c2 << 12) | ((c3 & 63) << 6) | (c4 & 63);
+    if (byteIndex < byteLength) bytes[byteIndex++] = (triplet >> 16) & 255;
+    if (byteIndex < byteLength) bytes[byteIndex++] = (triplet >> 8) & 255;
+    if (byteIndex < byteLength) bytes[byteIndex++] = triplet & 255;
+  }
+
+  return bytes;
+}
+
+type MemberTagItem = {
+  id: string;
+  name: string;
+  color: string;
+  iconUrl: string | null;
+};
+
+type MemberImageKind = 'avatar' | 'cover';
+
+function getMemberImageStorageKey(kind: MemberImageKind, memberId: string) {
+  return kind === 'avatar'
+    ? `stargym.profileAvatar.${memberId}`
+    : `stargym.profileCover.${memberId}`;
+}
+
+async function pickMemberImage(
+  source: 'library' | 'camera',
+  aspect: [number, number],
+  t: (key: TranslationKey) => string,
+): Promise<string | null> {
+  const pickerOptions: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect,
+    quality: 0.35,
+    base64: true,
+  };
+
+  if (source === 'camera') {
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(t('photoPermissionTitle'), t('cameraPermissionDenied'));
+      return null;
+    }
+    const result = await ImagePicker.launchCameraAsync(pickerOptions);
+    if (result.canceled || !result.assets?.[0]) return null;
+    const asset = result.assets[0];
+    return asset.base64
+      ? `data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`
+      : asset.uri;
+  }
+
+  if (Platform.OS !== 'web') {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(t('photoPermissionTitle'), t('photoLibraryPermissionDenied'));
+      return null;
+    }
+  }
+
+  const result = await ImagePicker.launchImageLibraryAsync(pickerOptions);
+  if (result.canceled || !result.assets?.[0]) return null;
+  const asset = result.assets[0];
+  return asset.base64
+    ? `data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`
+    : asset.uri;
+}
+
+function promptMemberImageUpdate({
+  title,
+  message,
+  removeLabel,
+  hasPhoto,
+  aspect,
+  onSelectPhoto,
+  onRemovePhoto,
+  t,
+}: {
+  title: string;
+  message: string;
+  removeLabel: string;
+  hasPhoto: boolean;
+  aspect: [number, number];
+  onSelectPhoto: (uri: string) => Promise<void>;
+  onRemovePhoto: () => Promise<void>;
+  t: (key: TranslationKey) => string;
+}) {
+  const runPick = async (source: 'library' | 'camera') => {
+    try {
+      const nextUri = await pickMemberImage(source, aspect, t);
+      if (nextUri) {
+        await onSelectPhoto(nextUri);
+      }
+    } catch (error) {
+      console.error('Unable to update member photo.', error);
+      Alert.alert(title, t('photoUpdateFailed'));
+    }
+  };
+
+  const runRemove = async () => {
+    try {
+      await onRemovePhoto();
+    } catch (error) {
+      console.error('Unable to remove member photo.', error);
+      Alert.alert(title, t('photoUpdateFailed'));
+    }
+  };
+
+  if (Platform.OS === 'web') {
+    void runPick('library');
+    return;
+  }
+
+  const buttons: Parameters<typeof Alert.alert>[2] = [
+    { text: t('chooseFromLibrary'), onPress: () => void runPick('library') },
+    { text: t('takePhoto'), onPress: () => void runPick('camera') },
+  ];
+  if (hasPhoto && Platform.OS === 'ios') {
+    buttons.push({
+      text: removeLabel,
+      style: 'destructive',
+      onPress: () => void runRemove(),
+    });
+  }
+  buttons.push({ text: t('cancel'), style: 'cancel' });
+
+  Alert.alert(title, message, buttons, { cancelable: true });
 }
 
 const tabs: { id: TabId; label: TranslationKey; icon: IconName }[] = [
@@ -487,6 +921,87 @@ type ReservationNotice = {
   kind: 'success' | 'error';
 };
 
+const WEEKDAY_IDS = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+] as const;
+type WeekdayId = (typeof WEEKDAY_IDS)[number];
+
+type RoutineId = string;
+
+type WorkoutRoutine = {
+  id: RoutineId;
+  nameEs: string;
+  nameEn: string;
+  description: string;
+  defaultDurationMinutes: number;
+  isRestDay: boolean;
+};
+
+const FALLBACK_WORKOUT_ROUTINES: WorkoutRoutine[] = [
+  {
+    id: 'fullBody',
+    nameEs: 'Cuerpo completo',
+    nameEn: 'Full body',
+    description: 'Entrenamiento equilibrado para todo el cuerpo.',
+    defaultDurationMinutes: 45,
+    isRestDay: false,
+  },
+  {
+    id: 'strength',
+    nameEs: 'Fuerza',
+    nameEn: 'Strength',
+    description: 'Rutina enfocada en fuerza y control.',
+    defaultDurationMinutes: 45,
+    isRestDay: false,
+  },
+  {
+    id: 'cardio',
+    nameEs: 'Cardio',
+    nameEn: 'Cardio',
+    description: 'Trabajo cardiovascular para mejorar tu resistencia.',
+    defaultDurationMinutes: 30,
+    isRestDay: false,
+  },
+  {
+    id: 'mobility',
+    nameEs: 'Movilidad',
+    nameEn: 'Mobility',
+    description: 'Movimientos suaves para movilidad y recuperación.',
+    defaultDurationMinutes: 30,
+    isRestDay: false,
+  },
+  {
+    id: 'rest',
+    nameEs: 'Descanso',
+    nameEn: 'Rest day',
+    description: 'Día de recuperación sin temporizador.',
+    defaultDurationMinutes: 45,
+    isRestDay: true,
+  },
+];
+
+type DailyWorkoutPlan = {
+  routineId: RoutineId | null;
+  durationMinutes: number;
+  endsAt: number | null;
+  pausedRemainingSeconds: number | null;
+  completed: boolean;
+};
+type WeeklyWorkoutPlan = Record<WeekdayId, DailyWorkoutPlan>;
+const WEEKLY_WORKOUT_STORAGE_KEY = 'stargym:weekly-workout-plan:v1';
+
+type MemberMembership =
+  | { status: 'loading' }
+  | { status: 'active'; planName: string | null; endsAt: string | null }
+  | { status: 'inactive' }
+  | { status: 'error' };
+
 type MobilePaymentSettings = {
   bankName: string;
   bankCode: string;
@@ -496,6 +1011,205 @@ type MobilePaymentSettings = {
   instructions: string;
   usdToVesRate: number | null;
 };
+
+function createDefaultWorkoutPlan(): WeeklyWorkoutPlan {
+  const createDayPlan = (): DailyWorkoutPlan => ({
+    routineId: null,
+    durationMinutes: 45,
+    endsAt: null,
+    pausedRemainingSeconds: null,
+    completed: false,
+  });
+
+  return {
+    monday: createDayPlan(),
+    tuesday: createDayPlan(),
+    wednesday: createDayPlan(),
+    thursday: createDayPlan(),
+    friday: createDayPlan(),
+    saturday: createDayPlan(),
+    sunday: createDayPlan(),
+  };
+}
+
+function isRoutineId(value: unknown): value is RoutineId {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function parseWorkoutRoutine(value: unknown): WorkoutRoutine {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('A workout routine is not an object.');
+  }
+
+  const row = value as Record<string, unknown>;
+  if (
+    typeof row.id !== 'string' ||
+    !row.id ||
+    typeof row.name_es !== 'string' ||
+    !row.name_es.trim() ||
+    typeof row.name_en !== 'string' ||
+    typeof row.description !== 'string' ||
+    typeof row.default_duration_minutes !== 'number' ||
+    !Number.isInteger(row.default_duration_minutes) ||
+    row.default_duration_minutes < 1 ||
+    row.default_duration_minutes > 240 ||
+    typeof row.is_rest_day !== 'boolean'
+  ) {
+    throw new Error('A workout routine has invalid data.');
+  }
+
+  return {
+    id: row.id,
+    nameEs: row.name_es,
+    nameEn: row.name_en,
+    description: row.description,
+    defaultDurationMinutes: row.default_duration_minutes,
+    isRestDay: row.is_rest_day,
+  };
+}
+
+function parseDailyWorkoutPlan(value: unknown): DailyWorkoutPlan {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('A saved daily workout plan is not an object.');
+  }
+
+  const row = value as Record<string, unknown>;
+  const routineValue = row.routineId;
+  if (routineValue !== null && !isRoutineId(routineValue)) {
+    throw new Error('A saved daily workout plan has an invalid routine.');
+  }
+  const durationMinutes = row.durationMinutes;
+  if (
+    typeof durationMinutes !== 'number' ||
+    !Number.isInteger(durationMinutes) ||
+    durationMinutes < 1 ||
+    durationMinutes > 240
+  ) {
+    throw new Error('A saved daily workout plan has an invalid duration.');
+  }
+  const endsAtValue = row.endsAt;
+  if (
+    endsAtValue !== null &&
+    (typeof endsAtValue !== 'number' || !Number.isFinite(endsAtValue))
+  ) {
+    throw new Error('A saved daily workout timer has an invalid end time.');
+  }
+  const pausedSecondsValue = row.pausedRemainingSeconds;
+  if (
+    pausedSecondsValue !== null &&
+    (typeof pausedSecondsValue !== 'number' ||
+      !Number.isInteger(pausedSecondsValue) ||
+      pausedSecondsValue < 0)
+  ) {
+    throw new Error('A saved daily workout timer has an invalid paused time.');
+  }
+  const completed = row.completed;
+  if (typeof completed !== 'boolean') {
+    throw new Error('A saved daily workout plan has an invalid completion state.');
+  }
+
+  const routineId: RoutineId | null = routineValue === null ? null : routineValue;
+  const endsAt: number | null = endsAtValue === null ? null : endsAtValue;
+  const pausedRemainingSeconds: number | null =
+    pausedSecondsValue === null ? null : pausedSecondsValue;
+  const plan: DailyWorkoutPlan = {
+    routineId,
+    durationMinutes,
+    endsAt,
+    pausedRemainingSeconds,
+    completed,
+  };
+
+  if (plan.endsAt !== null && plan.endsAt <= Date.now()) {
+    return {
+      ...plan,
+      endsAt: null,
+      pausedRemainingSeconds: 0,
+      completed: true,
+    };
+  }
+
+  return plan;
+}
+
+function parseWeeklyWorkoutPlan(value: unknown): WeeklyWorkoutPlan {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('The saved weekly workout plan is not an object.');
+  }
+
+  const row = value as Record<string, unknown>;
+  return {
+    monday: parseDailyWorkoutPlan(row.monday),
+    tuesday: parseDailyWorkoutPlan(row.tuesday),
+    wednesday: parseDailyWorkoutPlan(row.wednesday),
+    thursday: parseDailyWorkoutPlan(row.thursday),
+    friday: parseDailyWorkoutPlan(row.friday),
+    saturday: parseDailyWorkoutPlan(row.saturday),
+    sunday: parseDailyWorkoutPlan(row.sunday),
+  };
+}
+
+function parseMemberMembership(
+  value: unknown,
+): { startsAt: string; endsAt: string | null; planName: string | null } {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Membership data is not an object.');
+  }
+
+  const row = value as Record<string, unknown>;
+  if (
+    row.status !== 'active' ||
+    typeof row.starts_at !== 'string' ||
+    (row.ends_at !== null && typeof row.ends_at !== 'string')
+  ) {
+    throw new Error('Membership data has an invalid shape.');
+  }
+
+  const relatedPlan = Array.isArray(row.membership_plans)
+    ? row.membership_plans[0]
+    : row.membership_plans;
+  let planName: string | null = null;
+  if (typeof relatedPlan === 'object' && relatedPlan !== null) {
+    const plan = relatedPlan as Record<string, unknown>;
+    if (typeof plan.name === 'string' && plan.name.trim()) planName = plan.name.trim();
+  }
+
+  return {
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    planName,
+  };
+}
+
+async function loadMemberMembership(memberId: string): Promise<MemberMembership> {
+  const { data, error } = await getSupabaseClient()
+    .from('memberships')
+    .select('status, starts_at, ends_at, membership_plans(name)')
+    .eq('user_id', memberId)
+    .eq('status', 'active')
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return { status: 'inactive' };
+
+  const membership = parseMemberMembership(data);
+  const startsAt = Date.parse(membership.startsAt);
+  const endsAt = membership.endsAt === null ? null : Date.parse(membership.endsAt);
+  const now = Date.now();
+
+  if (
+    !Number.isFinite(startsAt) ||
+    (endsAt !== null && !Number.isFinite(endsAt))
+  ) {
+    throw new Error('Membership dates are invalid.');
+  }
+
+  if (startsAt > now || (endsAt !== null && endsAt <= now)) {
+    return { status: 'inactive' };
+  }
+
+  return { status: 'active', planName: membership.planName, endsAt: membership.endsAt };
+}
 
 function parseMembershipPlan(value: unknown): MembershipPlan {
   if (typeof value !== 'object' || value === null) {
@@ -763,18 +1477,98 @@ function formatClassSchedule(
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [editProfileReturnTab, setEditProfileReturnTab] = useState<'profile' | 'preferences'>('profile');
   const [authenticated, setAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [authMode, setAuthMode] = useState<AuthMode>('welcome');
   const [memberName, setMemberName] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
+  const [memberPhone, setMemberPhone] = useState('');
+  const [memberBirthDate, setMemberBirthDate] = useState('');
+  const [memberAvatarUri, setMemberAvatarUri] = useState<string | null>(null);
+  const [memberCoverUri, setMemberCoverUri] = useState<string | null>(null);
+  const [memberTags, setMemberTags] = useState<MemberTagItem[]>([]);
+  const [memberId, setMemberId] = useState<string | null>(null);
+  const [memberMembership, setMemberMembership] = useState<MemberMembership>({
+    status: 'loading',
+  });
   const [selectedPlan, setSelectedPlan] = useState<MembershipPlan | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [language, setLanguage] = useState<Language>('es');
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [appNotification, setAppNotification] = useState<{
+    id: number;
+    title: string;
+    message?: string;
+  } | null>(null);
+  const [couponModalOpen, setCouponModalOpen] = useState(false);
+  const [couponCodeInput, setCouponCodeInput] = useState('');
+  const [couponError, setCouponError] = useState('');
+  const [couponSubmitting, setCouponSubmitting] = useState(false);
+  const [activeCoupon, setActiveCoupon] = useState<ActiveCoupon | null>(null);
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notificationAnim = useRef(new Animated.Value(0)).current;
   const colors = isDark ? darkColors : lightColors;
   const styles = useMemo(() => createStyles(colors), [colors]);
   const t = (key: TranslationKey) => translate(language, key);
+
+  const notify = (title: string, message?: string) => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
+    notificationAnim.setValue(0);
+    setAppNotification({ id: Date.now(), title, message });
+    Animated.spring(notificationAnim, {
+      toValue: 1,
+      useNativeDriver: true,
+      speed: 18,
+      bounciness: 8,
+    }).start();
+    notificationTimerRef.current = setTimeout(() => {
+      setAppNotification(null);
+      notificationTimerRef.current = null;
+    }, 3800);
+  };
+
+  useEffect(() => () => {
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !notificationsEnabled) return;
+
+    let active = true;
+
+    const checkAppVersion = async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .from('app_releases')
+          .select('latest_version, release_notes')
+          .eq('id', 1)
+          .maybeSingle();
+
+        if (error || !data || !active) return;
+        const latestVersion = typeof data.latest_version === 'string' ? data.latest_version.trim() : '';
+        if (latestVersion && isNewerVersion(latestVersion, currentAppVersion)) {
+          const notes = typeof data.release_notes === 'string' ? data.release_notes.trim() : '';
+          notify(
+            t('newVersionTitle'),
+            notes || t('newVersionMessage').replace('{version}', latestVersion),
+          );
+        }
+      } catch (error) {
+        console.error('Unable to check for app updates.', error);
+      }
+    };
+
+    void checkAppVersion();
+
+    return () => {
+      active = false;
+    };
+  }, [notificationsEnabled]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -790,6 +1584,7 @@ export default function App() {
       setAuthenticated(Boolean(user));
 
       if (user) {
+        setMemberId(user.id);
         const fullName = user.user_metadata.full_name;
         const fallbackName = user.email?.split('@')[0] ?? '';
         setMemberName(
@@ -798,12 +1593,23 @@ export default function App() {
             : fallbackName,
         );
         setMemberEmail(user.email ?? '');
+        const metadataPhone = user.user_metadata.phone;
+        const metadataBirthDate = user.user_metadata.birth_date;
+        setMemberPhone(typeof metadataPhone === 'string' ? metadataPhone : '');
+        setMemberBirthDate(typeof metadataBirthDate === 'string' ? metadataBirthDate : '');
         if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN') {
           setActiveTab('home');
         }
       } else {
+        setMemberId(null);
         setMemberName('');
         setMemberEmail('');
+        setMemberPhone('');
+        setMemberBirthDate('');
+        setMemberAvatarUri(null);
+        setMemberCoverUri(null);
+        setMemberTags([]);
+        setActiveCoupon(null);
         if (event === 'SIGNED_OUT') {
           setAuthMode('welcome');
           setActiveTab('home');
@@ -816,6 +1622,317 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!memberId || !isSupabaseConfigured) return;
+    if (activeTab !== 'home' && activeTab !== 'plans' && activeTab !== 'payment') return;
+
+    let active = true;
+
+    const loadProfile = async () => {
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('full_name, phone, birth_date, avatar_url, cover_url')
+          .eq('id', memberId)
+          .maybeSingle();
+
+        if (error) {
+          const message = error.message?.toLowerCase() ?? '';
+          if (error.code === '42703' || message.includes('column')) {
+            const fallback = await supabase
+              .from('profiles')
+              .select('full_name')
+              .eq('id', memberId)
+              .maybeSingle();
+            if (!fallback.error && fallback.data && active && fallback.data.full_name.trim()) {
+              setMemberName(fallback.data.full_name.trim());
+            }
+            return;
+          }
+          console.error('Unable to load the member profile.', error);
+          return;
+        }
+
+        if (!data) {
+          console.error(`No profile row found for authenticated user ${memberId}.`);
+          return;
+        }
+
+        if (!active) return;
+        if (data.full_name.trim()) {
+          setMemberName(data.full_name.trim());
+        }
+        setMemberPhone(typeof data.phone === 'string' ? data.phone : '');
+        setMemberBirthDate(typeof data.birth_date === 'string' ? data.birth_date : '');
+        if (typeof data.avatar_url === 'string' && data.avatar_url.trim()) {
+          setMemberAvatarUri(data.avatar_url.trim());
+        }
+        if (typeof data.cover_url === 'string' && data.cover_url.trim()) {
+          setMemberCoverUri(data.cover_url.trim());
+        }
+      } catch (error) {
+        console.error('Unable to load the member profile.', error);
+      }
+    };
+
+    void loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [memberId]);
+
+  useEffect(() => {
+    if (!memberId) return;
+
+    let active = true;
+
+    const loadMemberImages = async () => {
+      try {
+        const [storedAvatar, storedCover] = await Promise.all([
+          AsyncStorage.getItem(getMemberImageStorageKey('avatar', memberId)),
+          AsyncStorage.getItem(getMemberImageStorageKey('cover', memberId)),
+        ]);
+        if (active) {
+          setMemberAvatarUri(storedAvatar);
+          setMemberCoverUri(storedCover);
+        }
+      } catch (error) {
+        console.error('Unable to load the member profile photos.', error);
+      }
+    };
+
+    void loadMemberImages();
+
+    return () => {
+      active = false;
+    };
+  }, [memberId]);
+
+  useEffect(() => {
+    if (!memberId || !isSupabaseConfigured) return;
+    if (activeTab !== 'home' && activeTab !== 'plans' && activeTab !== 'payment') return;
+
+    let active = true;
+
+    const loadLatestCoupon = async () => {
+      try {
+        const supabase = getSupabaseClient();
+        const { data: globalCoupon, error: globalError } = await supabase
+          .from('coupons')
+          .select('code, discount_type, discount_value, expires_at')
+          .eq('is_active', true)
+          .eq('apply_to_all', true)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (
+          !globalError
+          && globalCoupon
+          && active
+          && typeof globalCoupon.code === 'string'
+          && (globalCoupon.discount_type === 'percent' || globalCoupon.discount_type === 'fixed')
+          && (!globalCoupon.expires_at || Date.parse(globalCoupon.expires_at) > Date.now())
+        ) {
+          setActiveCoupon({
+            code: globalCoupon.code,
+            discountType: globalCoupon.discount_type,
+            discountValue: Number(globalCoupon.discount_value),
+          });
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from('coupon_redemptions')
+          .select('redeemed_at, coupons(code, discount_type, discount_value)')
+          .eq('user_id', memberId)
+          .order('redeemed_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (!active) return;
+        if (error || !data) {
+          setActiveCoupon(null);
+          return;
+        }
+        const couponRow = Array.isArray(data.coupons) ? data.coupons[0] : data.coupons;
+        if (
+          couponRow
+          && typeof couponRow.code === 'string'
+          && (couponRow.discount_type === 'percent' || couponRow.discount_type === 'fixed')
+        ) {
+          setActiveCoupon({
+            code: couponRow.code,
+            discountType: couponRow.discount_type,
+            discountValue: Number(couponRow.discount_value),
+          });
+        } else {
+          setActiveCoupon(null);
+        }
+      } catch (error) {
+        console.error('Unable to load redeemed coupon.', error);
+      }
+    };
+
+    void loadLatestCoupon();
+
+    const supabase = getSupabaseClient();
+    const couponChannel = supabase
+      .channel(`coupons-sync-${memberId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coupons' },
+        () => {
+          void loadLatestCoupon();
+        },
+      )
+      .subscribe();
+
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void loadLatestCoupon();
+      }
+    });
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(couponChannel);
+      appStateSubscription.remove();
+    };
+  }, [activeTab, memberId]);
+
+  useEffect(() => {
+    if (!memberId || !isSupabaseConfigured) return;
+    if (activeTab !== 'profile' && activeTab !== 'home') return;
+
+    let active = true;
+
+    const loadMemberTags = async () => {
+      try {
+        const { data, error } = await getSupabaseClient()
+          .from('profile_tags')
+          .select('id, member_tags(id, name, color, icon_url)')
+          .eq('user_id', memberId)
+          .order('created_at', { ascending: false });
+
+        if (error || !active) return;
+        const parsed: MemberTagItem[] = [];
+        for (const row of data ?? []) {
+          const tag = Array.isArray(row.member_tags) ? row.member_tags[0] : row.member_tags;
+          if (tag && typeof tag.id === 'string' && typeof tag.name === 'string') {
+            parsed.push({
+              id: tag.id,
+              name: tag.name,
+              color: typeof tag.color === 'string' && tag.color ? tag.color : '#7540c9',
+              iconUrl: typeof tag.icon_url === 'string' && tag.icon_url ? tag.icon_url : null,
+            });
+          }
+        }
+        setMemberTags(parsed);
+      } catch (error) {
+        console.error('Unable to load member tags.', error);
+      }
+    };
+
+    void loadMemberTags();
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, memberId]);
+
+  const updateMemberImage = async (kind: MemberImageKind, nextUri: string | null) => {
+    let persistedUri = nextUri;
+
+    if (memberId && isSupabaseConfigured) {
+      const supabase = getSupabaseClient();
+      const filePath = `${memberId}/${kind}.jpg`;
+      const column = kind === 'avatar' ? 'avatar_url' : 'cover_url';
+
+      if (nextUri) {
+        const base64Match = /^data:image\/[^;]+;base64,(.+)$/.exec(nextUri);
+        if (base64Match?.[1]) {
+          const bytes = decodeBase64ToUint8Array(base64Match[1]);
+          const { error: uploadError } = await supabase.storage
+            .from('profile-media')
+            .upload(filePath, bytes, {
+              contentType: 'image/jpeg',
+              upsert: true,
+            });
+          if (!uploadError) {
+            const { data: publicData } = supabase.storage
+              .from('profile-media')
+              .getPublicUrl(filePath);
+            persistedUri = `${publicData.publicUrl}?t=${Date.now()}`;
+          }
+        }
+        await supabase
+          .from('profiles')
+          .update({ [column]: persistedUri })
+          .eq('id', memberId);
+      } else {
+        await supabase.storage.from('profile-media').remove([filePath]);
+        await supabase
+          .from('profiles')
+          .update({ [column]: null })
+          .eq('id', memberId);
+      }
+    }
+
+    if (kind === 'avatar') {
+      setMemberAvatarUri(persistedUri);
+    } else {
+      setMemberCoverUri(persistedUri);
+    }
+    if (memberId) {
+      const key = getMemberImageStorageKey(kind, memberId);
+      try {
+        if (persistedUri) {
+          await AsyncStorage.setItem(key, persistedUri);
+        } else {
+          await AsyncStorage.removeItem(key);
+        }
+      } catch (storageError) {
+        console.error('Unable to cache member photo locally.', storageError);
+      }
+    }
+    if (persistedUri) {
+      notify(t('saved'), t('photoUpdatedNotification'));
+    } else {
+      notify(t('saved'), t('photoRemovedNotification'));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'home' && activeTab !== 'profile') return;
+
+    if (!memberId || !isSupabaseConfigured) {
+      setMemberMembership({ status: 'inactive' });
+      return;
+    }
+
+    let active = true;
+    setMemberMembership({ status: 'loading' });
+
+    const loadMembership = async () => {
+      try {
+        const membership = await loadMemberMembership(memberId);
+        if (active) setMemberMembership(membership);
+      } catch (error) {
+        console.error('Unable to load the member membership.', error);
+        if (active) setMemberMembership({ status: 'error' });
+      }
+    };
+
+    void loadMembership();
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, memberId]);
+
   const theme = useMemo(
     () => ({
       colors,
@@ -825,6 +1942,11 @@ export default function App() {
       setLanguage,
       notificationsEnabled,
       setNotificationsEnabled,
+      notify,
+      openCouponsModal: () => {
+        setCouponError('');
+        setCouponModalOpen(true);
+      },
     }),
     [colors, isDark, language, notificationsEnabled],
   );
@@ -832,22 +1954,63 @@ export default function App() {
   const continueAuth = async ({
     mode,
     fullName,
+    phone,
+    birthDate,
     email,
     password,
   }: AuthCredentials) => {
     const supabase = getSupabaseClient();
 
     if (mode === 'register') {
+      const cleanPhone = normalizePhoneNumber(phone);
+      const { data: conflictField, error: availabilityError } = await supabase.rpc(
+        'check_registration_availability',
+        {
+          p_full_name: fullName,
+          p_phone: cleanPhone,
+          p_email: email,
+        },
+      );
+
+      if (availabilityError) throw availabilityError;
+      if (conflictField === 'name') {
+        throw new Error(t('nameAlreadyLinked'));
+      }
+      if (conflictField === 'phone') {
+        throw new Error(t('phoneAlreadyLinked'));
+      }
+      if (conflictField === 'email') {
+        throw new Error(t('emailAlreadyLinked'));
+      }
+
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { full_name: fullName } },
+        options: {
+          data: {
+            full_name: fullName,
+            phone: cleanPhone,
+            birth_date: birthDate,
+          },
+        },
       });
 
-      if (error) throw error;
+      if (error) {
+        if (isDuplicatePhoneError(error)) {
+          throw new Error(t('phoneAlreadyLinked'));
+        }
+        const msg = error.message?.toLowerCase() ?? '';
+        if (msg.includes('already registered') || msg.includes('user_already_exists')) {
+          throw new Error(t('emailAlreadyLinked'));
+        }
+        if (msg.includes('profiles_full_name_unique_idx')) {
+          throw new Error(t('nameAlreadyLinked'));
+        }
+        throw error;
+      }
 
+      notify(t('accountCreatedTitle'), t('accountCreatedMessage'));
       if (!data.session) {
-        Alert.alert(t('emailConfirmationTitle'), t('emailConfirmationMessage'));
         setAuthMode('login');
       }
       return;
@@ -855,6 +2018,64 @@ export default function App() {
 
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
+  };
+
+  const handleRedeemCoupon = async () => {
+    if (couponSubmitting) return;
+    const cleanCode = couponCodeInput.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode) {
+      setCouponError(t('couponRequired'));
+      return;
+    }
+
+    setCouponSubmitting(true);
+    setCouponError('');
+    try {
+      const { data, error } = await getSupabaseClient().rpc('redeem_coupon', {
+        p_code: cleanCode,
+      });
+      if (error) {
+        const msg = error.message ?? '';
+        if (msg.includes('COUPON_NOT_FOUND')) {
+          setCouponError(t('couponNotFound'));
+        } else if (msg.includes('COUPON_INACTIVE')) {
+          setCouponError(t('couponInactive'));
+        } else if (msg.includes('COUPON_EXPIRED')) {
+          setCouponError(t('couponExpired'));
+        } else if (msg.includes('COUPON_MAX_USES')) {
+          setCouponError(t('couponMaxUses'));
+        } else if (msg.includes('COUPON_ALREADY_REDEEMED')) {
+          setCouponError(t('couponAlreadyRedeemed'));
+        } else {
+          setCouponError(t('couponRedeemFailed'));
+        }
+        return;
+      }
+
+      const row = Array.isArray(data) ? data[0] : data;
+      const discountType = row?.discount_type === 'fixed' ? 'fixed' : 'percent';
+      const discountValue = Number(row?.discount_value ?? 0);
+      const redeemedCode = typeof row?.code === 'string' ? row.code : cleanCode;
+
+      setActiveCoupon({
+        code: redeemedCode,
+        discountType,
+        discountValue,
+      });
+      setCouponCodeInput('');
+      setCouponModalOpen(false);
+      notify(
+        t('couponRedeemedTitle'),
+        discountType === 'percent'
+          ? `${redeemedCode} · ${discountValue}%`
+          : `${redeemedCode} · USD ${discountValue.toFixed(2)}`,
+      );
+    } catch (error) {
+      console.error('Unable to redeem coupon.', error);
+      setCouponError(t('couponRedeemFailed'));
+    } finally {
+      setCouponSubmitting(false);
+    }
   };
 
   const signOut = async () => {
@@ -876,6 +2097,102 @@ export default function App() {
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
           <StatusBar style={isDark ? 'light' : 'dark'} />
           <View style={styles.app}>
+            {appNotification && (
+              <Animated.View
+                style={[
+                  styles.appNotificationToastWrap,
+                  {
+                    opacity: notificationAnim,
+                    transform: [
+                      {
+                        translateY: notificationAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [-24, 0],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              >
+                <Pressable
+                  accessibilityRole="alert"
+                  onPress={() => setAppNotification(null)}
+                  style={styles.appNotificationToast}
+                >
+                  <View style={styles.appNotificationBadge}>
+                    <Ionicons name="checkmark" size={18} color="#0C0912" />
+                  </View>
+                  <View style={styles.appNotificationCopy}>
+                    <Text style={styles.appNotificationTitle}>{appNotification.title}</Text>
+                    {appNotification.message ? (
+                      <Text style={styles.appNotificationMessage}>{appNotification.message}</Text>
+                    ) : null}
+                  </View>
+                  <Ionicons name="close" size={18} color="rgba(255, 255, 255, 0.78)" />
+                </Pressable>
+              </Animated.View>
+            )}
+            <Modal
+              animationType="fade"
+              onRequestClose={() => setCouponModalOpen(false)}
+              transparent
+              visible={couponModalOpen}
+            >
+              <View style={styles.couponModalBackdrop}>
+                <View style={styles.couponModalCard}>
+                  <View style={styles.couponModalHeader}>
+                    <Text style={styles.couponModalTitle}>{t('redeemCoupon')}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setCouponModalOpen(false)}
+                      hitSlop={8}
+                    >
+                      <Ionicons name="close" size={20} color={colors.muted} />
+                    </Pressable>
+                  </View>
+                  <Text style={styles.couponModalSubtitle}>{t('redeemCouponSubtitle')}</Text>
+                  {activeCoupon && (
+                    <View style={styles.couponActiveBanner}>
+                      <Ionicons name="ticket" size={16} color={colors.greenAccent} />
+                      <Text style={styles.couponActiveText}>
+                        {t('activeCouponLabel')}: {activeCoupon.code} (
+                        {activeCoupon.discountType === 'percent'
+                          ? `${activeCoupon.discountValue}%`
+                          : `USD ${activeCoupon.discountValue.toFixed(2)}`}
+                        )
+                      </Text>
+                    </View>
+                  )}
+                  <AuthField
+                    label={t('couponCodeLabel')}
+                    placeholder={t('couponCodePlaceholder')}
+                    value={couponCodeInput}
+                    onChangeText={(value) => {
+                      setCouponCodeInput(value.toUpperCase());
+                      setCouponError('');
+                    }}
+                    icon="ticket-outline"
+                    autoCapitalize="characters"
+                  />
+                  {couponError ? (
+                    <Text accessibilityRole="alert" style={styles.authError}>{couponError}</Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={couponSubmitting}
+                    onPress={() => void handleRedeemCoupon()}
+                    style={[styles.authPrimaryButton, styles.saveProfileButton]}
+                  >
+                    <Text style={styles.authPrimaryText}>
+                      {couponSubmitting ? t('redeemingCoupon') : t('redeemCouponAction')}
+                    </Text>
+                    {!couponSubmitting && (
+                      <Ionicons name="checkmark" size={18} color={colors.background} />
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            </Modal>
             {!authReady ? (
               <View style={styles.authLoading}>
                 <ActivityIndicator size="large" color={colors.purple} />
@@ -893,60 +2210,132 @@ export default function App() {
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                 >
-                  {activeTab === 'home' && (
-                    <HomeScreen
-                      memberName={memberName}
-                      onOpenClasses={() => setActiveTab('classes')}
-                      onOpenTraining={() => setActiveTab('training')}
-                    />
-                  )}
-                  {activeTab === 'classes' && <ClassesScreen />}
-                  {activeTab === 'training' && <TrainingScreen />}
-                  {activeTab === 'plans' && (
-                    <PlansScreen
-                      onSelectPlan={(plan) => {
-                        setSelectedPlan(plan);
-                        setActiveTab('payment');
-                      }}
-                    />
-                  )}
-                  {activeTab === 'payment' && selectedPlan && (
-                    <PaymentScreen
-                      plan={selectedPlan}
-                      onBack={() => setActiveTab('plans')}
-                    />
-                  )}
-                  {activeTab === 'support' && (
-                    <SupportScreen onBack={() => setActiveTab('profile')} />
-                  )}
-                  {activeTab === 'profile' && (
-                    <ProfileScreen
-                      memberName={memberName}
-                      memberEmail={memberEmail}
-                      onOpenPreferences={() => setActiveTab('preferences')}
-                      onOpenEditProfile={() => setActiveTab('editProfile')}
-                      onOpenSupport={() => setActiveTab('support')}
-                      onSignOut={signOut}
-                    />
-                  )}
-                  {activeTab === 'preferences' && (
-                    <PreferencesScreen
-                      onBack={() => setActiveTab('profile')}
-                      onEditProfile={() => setActiveTab('editProfile')}
-                    />
-                  )}
-                  {activeTab === 'editProfile' && (
-                    <EditProfileScreen
-                      memberName={memberName}
-                      memberEmail={memberEmail}
-                      onBack={() => setActiveTab('preferences')}
-                      onSave={(name, email) => {
-                        setMemberName(name);
-                        setMemberEmail(email);
-                        setActiveTab('profile');
-                      }}
-                    />
-                  )}
+                  <ScreenTransition key={activeTab}>
+                    {activeTab === 'home' && (
+                      <HomeScreen
+                        memberName={memberName}
+                        membership={memberMembership}
+                        onOpenClasses={() => setActiveTab('classes')}
+                        onOpenPlans={() => setActiveTab('plans')}
+                        onOpenTraining={() => setActiveTab('training')}
+                      />
+                    )}
+                    {activeTab === 'classes' && <ClassesScreen />}
+                    {activeTab === 'training' && (
+                      <TrainingScreen memberId={memberId ?? 'local'} />
+                    )}
+                    {activeTab === 'plans' && (
+                      <PlansScreen
+                        activeCoupon={activeCoupon}
+                        onSelectPlan={(plan) => {
+                          setSelectedPlan(plan);
+                          setActiveTab('payment');
+                        }}
+                      />
+                    )}
+                    {activeTab === 'payment' && selectedPlan && (
+                      <PaymentScreen
+                        activeCoupon={activeCoupon}
+                        plan={selectedPlan}
+                        onBack={() => setActiveTab('plans')}
+                      />
+                    )}
+                    {activeTab === 'support' && (
+                      <SupportScreen onBack={() => setActiveTab('profile')} />
+                    )}
+                    {activeTab === 'profile' && (
+                      <ProfileScreen
+                        memberName={memberName}
+                        memberEmail={memberEmail}
+                        memberPhone={memberPhone}
+                        memberBirthDate={memberBirthDate}
+                        memberAvatarUri={memberAvatarUri}
+                        memberCoverUri={memberCoverUri}
+                        memberTags={memberTags}
+                        membership={memberMembership}
+                        onUpdateAvatar={(uri) => updateMemberImage('avatar', uri)}
+                        onUpdateCover={(uri) => updateMemberImage('cover', uri)}
+                        onOpenPreferences={() => setActiveTab('preferences')}
+                        onOpenEditProfile={() => {
+                          setEditProfileReturnTab('profile');
+                          setActiveTab('editProfile');
+                        }}
+                        onOpenSupport={() => setActiveTab('support')}
+                        onSignOut={signOut}
+                      />
+                    )}
+                    {activeTab === 'preferences' && (
+                      <PreferencesScreen
+                        onBack={() => setActiveTab('profile')}
+                        onEditProfile={() => {
+                          setEditProfileReturnTab('preferences');
+                          setActiveTab('editProfile');
+                        }}
+                      />
+                    )}
+                    {activeTab === 'editProfile' && (
+                      <EditProfileScreen
+                        memberName={memberName}
+                        memberEmail={memberEmail}
+                        memberPhone={memberPhone}
+                        memberBirthDate={memberBirthDate}
+                        memberAvatarUri={memberAvatarUri}
+                        memberCoverUri={memberCoverUri}
+                        onUpdateAvatar={(uri) => updateMemberImage('avatar', uri)}
+                        onUpdateCover={(uri) => updateMemberImage('cover', uri)}
+                        onBack={() => setActiveTab(editProfileReturnTab)}
+                        onSave={async (name, email, phone, birthDate) => {
+                          const supabase = getSupabaseClient();
+                          const {
+                            data: { user },
+                            error: userError,
+                          } = await supabase.auth.getUser();
+
+                          if (userError) throw userError;
+                          if (!user) throw new Error('No authenticated user is available.');
+
+                          const cleanPhone = phone ? normalizePhoneNumber(phone) : '';
+                          if (cleanPhone && cleanPhone !== normalizePhoneNumber(memberPhone)) {
+                            const { data: phoneTaken, error: phoneCheckError } = await supabase.rpc(
+                              'is_phone_registered',
+                              { p_phone: cleanPhone },
+                            );
+                            if (phoneCheckError) throw phoneCheckError;
+                            if (phoneTaken) {
+                              throw new Error(t('phoneAlreadyLinked'));
+                            }
+                          }
+
+                          const { data, error } = await supabase
+                            .from('profiles')
+                            .update({
+                              full_name: name,
+                              phone: cleanPhone || null,
+                              birth_date: birthDate || null,
+                            })
+                            .eq('id', user.id)
+                            .select('id')
+                            .maybeSingle();
+
+                          if (error) {
+                            if (isDuplicatePhoneError(error)) {
+                              throw new Error(t('phoneAlreadyLinked'));
+                            }
+                            throw error;
+                          }
+                          if (!data) {
+                            throw new Error('The authenticated profile could not be updated.');
+                          }
+
+                          setMemberName(name);
+                          setMemberEmail(email);
+                          setMemberPhone(cleanPhone);
+                          setMemberBirthDate(birthDate);
+                          setActiveTab('profile');
+                        }}
+                      />
+                    )}
+                  </ScreenTransition>
                 </ScrollView>
                 <View style={styles.tabBar}>
                   {tabs.map((tab) => {
@@ -980,6 +2369,32 @@ export default function App() {
   );
 }
 
+function ScreenTransition({ children }: { children: ReactNode }) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 220,
+      useNativeDriver: true,
+    });
+    animation.start();
+
+    return () => animation.stop();
+  }, [progress]);
+
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [8, 0],
+  });
+
+  return (
+    <Animated.View style={{ opacity: progress, transform: [{ translateY }] }}>
+      {children}
+    </Animated.View>
+  );
+}
+
 function AuthScreen({
   mode,
   onChangeMode,
@@ -991,6 +2406,8 @@ function AuthScreen({
 }) {
   const { colors, styles, t } = useAppTheme();
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -1007,8 +2424,17 @@ function AuthScreen({
   const submit = async () => {
     if (isSubmitting) return;
     const cleanEmail = email.trim();
+    const parsedBirthDate = isRegister ? parseBirthDateToIso(birthDate) : '';
     if (isRegister && !name.trim()) {
       setError(t('nameRequired'));
+      return;
+    }
+    if (isRegister && !isValidPhoneNumber(phone)) {
+      setError(t('invalidPhone'));
+      return;
+    }
+    if (isRegister && !parsedBirthDate) {
+      setError(t('invalidBirthDate'));
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -1030,6 +2456,8 @@ function AuthScreen({
       await onContinue({
         mode: isRegister ? 'register' : 'login',
         fullName: isRegister ? name.trim() : '',
+        phone: isRegister ? normalizePhoneNumber(phone) : '',
+        birthDate: parsedBirthDate ?? '',
         email: cleanEmail,
         password,
       });
@@ -1039,18 +2467,28 @@ function AuthScreen({
         submitError instanceof Error && submitError.message
           ? submitError.message
           : t('authErrorFallback');
-      setError(`${t('authError')}: ${message}`);
+      setError(
+        message === t('phoneAlreadyLinked')
+        || message === t('nameAlreadyLinked')
+        || message === t('emailAlreadyLinked')
+          ? message
+          : `${t('authError')}: ${message}`,
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.authScroll}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.authKeyboardView}
     >
+      <ScrollView
+        contentContainerStyle={styles.authScroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.authTop}>
         {isForm ? (
           <Pressable
@@ -1069,7 +2507,11 @@ function AuthScreen({
           <Text style={styles.brandName}>STARGYM</Text>
         </View>
         <View style={styles.authTopSpacer} />
-        <ThemeToggle />
+        <View style={styles.headerActions}>
+          <WhatsAppSupportButton />
+          <LanguageToggle />
+          <ThemeToggle />
+        </View>
       </View>
 
       {mode === 'welcome' ? (
@@ -1126,18 +2568,44 @@ function AuthScreen({
           </Text>
 
           {isRegister && (
-            <AuthField
-              label={t('name')}
-              placeholder={t('yourName')}
-              value={name}
-              onChangeText={(value) => {
-                setName(value);
-                setError('');
-              }}
-              icon="person-outline"
-              autoCapitalize="words"
-              textContentType="name"
-            />
+            <>
+              <AuthField
+                label={t('name')}
+                placeholder={t('yourName')}
+                value={name}
+                onChangeText={(value) => {
+                  setName(value);
+                  setError('');
+                }}
+                icon="person-outline"
+                autoCapitalize="words"
+                textContentType="name"
+              />
+              <AuthField
+                label={t('phone')}
+                placeholder={t('phonePlaceholder')}
+                value={phone}
+                onChangeText={(value) => {
+                  setPhone(value);
+                  setError('');
+                }}
+                icon="call-outline"
+                keyboardType="phone-pad"
+                textContentType="telephoneNumber"
+              />
+              <AuthField
+                label={t('birthDate')}
+                placeholder={t('birthDatePlaceholder')}
+                value={birthDate}
+                onChangeText={(value) => {
+                  setBirthDate(formatBirthDateInput(value));
+                  setError('');
+                }}
+                icon="calendar-outline"
+                keyboardType="number-pad"
+                maxLength={10}
+              />
+            </>
           )}
           <AuthField
             label={t('email')}
@@ -1215,19 +2683,24 @@ function AuthScreen({
         </View>
       )}
       <Text style={styles.authProviderNotice}>{t('authProviderNotice')}</Text>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 function AuthField({
   label,
   icon,
+  secureTextEntry,
   ...inputProps
 }: {
   label: string;
   icon: IconName;
 } & ComponentProps<typeof TextInput>) {
   const { colors, styles } = useAppTheme();
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const isPasswordField = Boolean(secureTextEntry);
+
   return (
     <View style={styles.authField}>
       <Text style={styles.authFieldLabel}>{label}</Text>
@@ -1235,18 +2708,32 @@ function AuthField({
         <Ionicons name={icon} size={18} color={colors.muted} />
         <TextInput
           {...inputProps}
+          secureTextEntry={isPasswordField && !passwordVisible}
           accessibilityLabel={label}
           placeholderTextColor={colors.placeholder}
           selectionColor={colors.greenAccent}
           style={styles.authInput}
         />
+        {isPasswordField && (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setPasswordVisible((visible) => !visible)}
+          >
+            <Ionicons
+              name={passwordVisible ? 'eye-off-outline' : 'eye-outline'}
+              size={19}
+              color={colors.muted}
+            />
+          </Pressable>
+        )}
       </View>
     </View>
   );
 }
 
 function Header() {
-  const { colors, styles, notificationsEnabled, t } = useAppTheme();
+  const { colors, styles, notificationsEnabled, t, openCouponsModal } = useAppTheme();
   return (
     <View style={styles.header}>
       <View style={styles.brand}>
@@ -1256,6 +2743,16 @@ function Header() {
         <Text style={styles.brandName}>STARGYM</Text>
       </View>
       <View style={styles.headerActions}>
+        <WhatsAppSupportButton />
+        <LanguageToggle />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('redeemCoupon')}
+          onPress={openCouponsModal}
+          style={styles.themeButton}
+        >
+          <Ionicons name="ticket-outline" size={19} color={colors.greenAccent} />
+        </Pressable>
         <ThemeToggle />
         <Pressable
           accessibilityRole="button"
@@ -1273,6 +2770,23 @@ function Header() {
         </Pressable>
       </View>
     </View>
+  );
+}
+
+function LanguageToggle() {
+  const { colors, language, setLanguage, styles, t } = useAppTheme();
+  const nextLanguage: Language = language === 'es' ? 'en' : 'es';
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${t('language')}: ${nextLanguage === 'es' ? t('spanish') : t('english')}`}
+      onPress={() => setLanguage(nextLanguage)}
+      style={styles.languageButton}
+    >
+      <Ionicons name="globe-outline" size={15} color={colors.text} />
+      <Text style={styles.languageButtonText}>{language.toUpperCase()}</Text>
+    </Pressable>
   );
 }
 
@@ -1294,21 +2808,81 @@ function ThemeToggle() {
     </Pressable>
   );
 }
+
+function WhatsAppSupportButton() {
+  const { colors, styles, t } = useAppTheme();
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('whatsappCta')}
+      onPress={() => void openSupportWhatsApp(t)}
+      style={styles.whatsappSupportButton}
+    >
+      <Ionicons name="logo-whatsapp" size={19} color={colors.greenAccent} />
+      <Text style={styles.whatsappSupportText}>{t('supportShort')}</Text>
+    </Pressable>
+  );
+}
+
 function HomeScreen({
   memberName,
+  membership,
   onOpenClasses,
+  onOpenPlans,
   onOpenTraining,
 }: {
   memberName: string;
+  membership: MemberMembership;
   onOpenClasses: () => void;
+  onOpenPlans: () => void;
   onOpenTraining: () => void;
 }) {
   const { colors, styles, t, language } = useAppTheme();
   const { classes, isLoading, hasLoadError, retryLoad } = useUpcomingClasses();
   const { bookingClassId, notice, reserveClass } = useReserveClass();
+  const maskMotion = useRef(new Animated.Value(0)).current;
+  const membershipName = membership.status === 'active'
+    ? membership.planName ?? t('membershipActiveStatus')
+    : membership.status === 'inactive'
+      ? t('membershipInactive')
+      : membership.status === 'loading'
+        ? t('membershipChecking')
+        : t('membershipUnavailable');
+  const membershipEyebrow = membership.status === 'active'
+    ? t('activeMembership')
+    : t('membership');
   const weekdays = language === 'es'
     ? ['L', 'M', 'X', 'J', 'V', 'S', 'D']
     : ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(maskMotion, {
+          toValue: 1,
+          duration: 4800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(maskMotion, {
+          toValue: 0,
+          duration: 4800,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    animation.start();
+
+    return () => animation.stop();
+  }, [maskMotion]);
+
+  const maskImageOffset = maskMotion.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-18, 18],
+  });
+
   return (
     <>
       <Header />
@@ -1332,8 +2906,43 @@ function HomeScreen({
             <View style={styles.liveDot} />
             <Text style={styles.liveText}>{t('workoutToday')}</Text>
           </View>
-          <View>
-            <Text style={styles.heroTitle}>{t('workoutTitle')}</Text>
+          <View style={styles.heroActionGroup}>
+            {Platform.OS === 'web' ? (
+              <Text style={styles.heroTitle}>{t('workoutTitle')}</Text>
+            ) : (
+              <View style={styles.heroTitleMaskFrame}>
+                <View style={styles.heroTitleMaskContent}>
+                  <Text
+                    accessible={false}
+                    pointerEvents="none"
+                    style={[styles.heroTitle, styles.heroTitleMaskBase]}
+                  >
+                    {t('workoutTitle')}
+                  </Text>
+                  <MaskedView
+                    accessibilityLabel={t('workoutTitle')}
+                    style={styles.heroTitleMask}
+                    maskElement={
+                      <Text style={[styles.heroTitle, styles.heroTitleMaskText]}>
+                        {t('workoutTitle')}
+                      </Text>
+                    }
+                  >
+                    <View style={styles.heroTitleMaskFill}>
+                      <Animated.Image
+                        source={{ uri: heroImage }}
+                        resizeMode="cover"
+                        style={[
+                          styles.heroTitleMaskImage,
+                          { opacity: 0.42, transform: [{ translateX: maskImageOffset }] },
+                        ]}
+                      />
+                      <View style={styles.heroTitleMaskTint} />
+                    </View>
+                  </MaskedView>
+                </View>
+              </View>
+            )}
             <Pressable onPress={onOpenTraining} style={styles.primaryButton}>
               <Text style={styles.primaryButtonText}>{t('viewWorkout')}</Text>
               <Ionicons name="arrow-forward" size={17} color={colors.background} />
@@ -1347,15 +2956,38 @@ function HomeScreen({
           <Ionicons name="sparkles" size={18} color={colors.greenAccent} />
         </View>
         <View style={styles.membershipInfo}>
-          <Text style={styles.cardEyebrow}>{t('membership')}</Text>
-          <Text style={styles.membershipName}>{t('membershipBlack')}</Text>
+          <Text style={styles.cardEyebrow}>{membershipEyebrow}</Text>
+          <Text style={styles.membershipName}>{membershipName}</Text>
         </View>
         <Pressable
-          accessibilityLabel={t('viewPass')}
-          onPress={() => Alert.alert(t('passTitle'), t('passDetails'))}
+          accessibilityRole="button"
+          accessibilityLabel={
+            membership.status === 'active'
+              ? t('viewPass')
+              : membership.status === 'inactive'
+                ? t('choosePlan')
+                : membership.status === 'loading'
+                  ? t('membershipChecking')
+                  : t('membershipUnavailable')
+          }
+          disabled={membership.status === 'loading' || membership.status === 'error'}
+          onPress={() => {
+            if (membership.status === 'active') {
+              Alert.alert(
+                t('passTitle'),
+                `${membership.planName ?? t('membershipActiveStatus')} · ${t('activeMembership')}`,
+              );
+            } else if (membership.status === 'inactive') {
+              onOpenPlans();
+            }
+          }}
           style={styles.membershipAction}
         >
-          <Ionicons name="qr-code-outline" size={20} color={colors.text} />
+          <Ionicons
+            name={membership.status === 'active' ? 'qr-code-outline' : 'pricetag-outline'}
+            size={20}
+            color={colors.text}
+          />
           <Ionicons name="chevron-forward" size={15} color={colors.muted} />
         </Pressable>
       </View>
@@ -1441,6 +3073,32 @@ function HomeScreen({
           onBook={() => void reserveClass(classes[0])}
         />
       )}
+      <View style={styles.sectionHeading}>
+        <View>
+          <Text style={styles.eyebrow}>{t('ourPurpose')}</Text>
+          <Text style={styles.sectionTitle}>{t('missionVisionTitle')}</Text>
+        </View>
+      </View>
+      <View style={styles.missionVisionGrid}>
+        <View style={styles.missionVisionCard}>
+          <View style={styles.missionVisionHeader}>
+            <View style={styles.missionVisionIcon}>
+              <Ionicons name="compass-outline" size={18} color={colors.greenAccent} />
+            </View>
+            <Text style={styles.missionVisionTitle}>{t('missionTitle')}</Text>
+          </View>
+          <Text style={styles.missionVisionText}>{t('missionBody')}</Text>
+        </View>
+        <View style={styles.missionVisionCard}>
+          <View style={styles.missionVisionHeader}>
+            <View style={styles.missionVisionIcon}>
+              <Ionicons name="eye-outline" size={18} color={colors.purple} />
+            </View>
+            <Text style={styles.missionVisionTitle}>{t('visionTitle')}</Text>
+          </View>
+          <Text style={styles.missionVisionText}>{t('visionBody')}</Text>
+        </View>
+      </View>
       <View style={styles.bottomSpacer} />
     </>
   );
@@ -1502,9 +3160,31 @@ function ClassesScreen() {
   );
 }
 
-function PlansScreen({ onSelectPlan }: { onSelectPlan: (plan: MembershipPlan) => void }) {
+type PlanDurationOption = '1month' | '3months' | '1year';
+
+function getPlanDurationPrice(plan: MembershipPlan, duration: PlanDurationOption) {
+  const monthlyBase = plan.billingPeriod === 'year' ? plan.price / 12 : plan.price;
+  const multiplier = duration === '1year' ? 12 : duration === '3months' ? 3 : 1;
+  return Math.round(monthlyBase * multiplier * 100) / 100;
+}
+
+function getPlanPeriodLabel(billingPeriod: string, t: (key: TranslationKey) => string) {
+  if (billingPeriod === 'year') return t('perYear');
+  if (billingPeriod === '3months') return t('per3Months');
+  return t('perMonth');
+}
+
+function PlansScreen({
+  activeCoupon,
+  onSelectPlan,
+}: {
+  activeCoupon: ActiveCoupon | null;
+  onSelectPlan: (plan: MembershipPlan) => void;
+}) {
   const { colors, styles, language, t } = useAppTheme();
   const [plans, setPlans] = useState<MembershipPlan[]>([]);
+  const [openMenuPlanId, setOpenMenuPlanId] = useState<string | null>(null);
+  const [selectedDurations, setSelectedDurations] = useState<Record<string, PlanDurationOption>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadError, setHasLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -1555,6 +3235,18 @@ function PlansScreen({ onSelectPlan }: { onSelectPlan: (plan: MembershipPlan) =>
         {t('plansTitle')}<Text style={styles.titleAccent}>.</Text>
       </Text>
       <Text style={[styles.subtitle, styles.pageSubtitle]}>{t('plansSubtitle')}</Text>
+      {activeCoupon && (
+        <View style={styles.couponActiveBanner}>
+          <Ionicons name="ticket" size={16} color={colors.greenAccent} />
+          <Text style={styles.couponActiveText}>
+            {t('activeCouponLabel')}: {activeCoupon.code} (
+            {activeCoupon.discountType === 'percent'
+              ? `-${activeCoupon.discountValue}%`
+              : `-USD ${activeCoupon.discountValue.toFixed(2)}`}
+            )
+          </Text>
+        </View>
+      )}
       {isLoading ? (
         <View style={styles.planMessageCard}>
           <ActivityIndicator color={colors.purple} />
@@ -1577,23 +3269,96 @@ function PlansScreen({ onSelectPlan }: { onSelectPlan: (plan: MembershipPlan) =>
           <Text style={styles.planMessageText}>{t('plansEmptyDetails')}</Text>
         </View>
       ) : (
-        plans.map((plan) => (
+        plans.map((plan) => {
+          const defaultDuration: PlanDurationOption = plan.billingPeriod === 'year' ? '1year' : '1month';
+          const selectedDuration = selectedDurations[plan.id] ?? defaultDuration;
+          const durationPrice = getPlanDurationPrice(plan, selectedDuration);
+          const finalPrice = applyCouponDiscount(durationPrice, activeCoupon);
+          const hasDiscount = activeCoupon !== null && finalPrice < durationPrice;
+          const isMenuOpen = openMenuPlanId === plan.id;
+          const selectedDurationLabel = selectedDuration === '1year'
+            ? t('duration1Year')
+            : selectedDuration === '3months'
+              ? t('duration3Months')
+              : t('duration1Month');
+          const effectiveBillingPeriod = selectedDuration === '1year'
+            ? 'year'
+            : selectedDuration === '3months'
+              ? '3months'
+              : 'month';
+          return (
           <View key={plan.id} style={styles.planCard}>
             <Text style={styles.planName}>{plan.name}</Text>
             <Text style={styles.planDescription}>{plan.description}</Text>
             <View style={styles.planPriceRow}>
+              {hasDiscount && (
+                <Text style={styles.planOriginalPrice}>
+                  {durationPrice.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
+                    maximumFractionDigits: 2,
+                  })}
+                </Text>
+              )}
               <Text style={styles.planPrice}>
-                {plan.price.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
+                {finalPrice.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
                   maximumFractionDigits: 2,
                 })}
               </Text>
               <View style={styles.planPriceDetails}>
                 <Text style={styles.planCurrency}>{plan.currency}</Text>
                 <Text style={styles.planPeriod}>
-                  {plan.billingPeriod === 'year' ? t('perYear') : t('perMonth')}
+                  {getPlanPeriodLabel(effectiveBillingPeriod, t)}
                 </Text>
               </View>
             </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setOpenMenuPlanId(isMenuOpen ? null : plan.id)}
+              style={styles.planDurationToggle}
+            >
+              <Text style={styles.planDurationToggleText}>
+                {t('planDurationLabel')}: {selectedDurationLabel}
+              </Text>
+              <Ionicons
+                name={isMenuOpen ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={colors.purple}
+              />
+            </Pressable>
+            {isMenuOpen && (
+              <View style={styles.planDurationMenu}>
+                {([
+                  { id: '1month', label: t('duration1Month') },
+                  { id: '3months', label: t('duration3Months') },
+                  { id: '1year', label: t('duration1Year') },
+                ] as const).map((option) => {
+                  const selected = selectedDuration === option.id;
+                  return (
+                    <Pressable
+                      key={option.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        setSelectedDurations((prev) => ({ ...prev, [plan.id]: option.id }));
+                        setOpenMenuPlanId(null);
+                      }}
+                      style={[
+                        styles.planDurationOption,
+                        selected && styles.planDurationOptionSelected,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.planDurationOptionText,
+                          selected && styles.planDurationOptionTextSelected,
+                        ]}
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
             <View style={styles.planDivider} />
             {plan.benefits.map((benefit, index) => (
               <View key={`${plan.id}-${index}`} style={styles.planBenefit}>
@@ -1603,14 +3368,21 @@ function PlansScreen({ onSelectPlan }: { onSelectPlan: (plan: MembershipPlan) =>
             ))}
             <Pressable
               accessibilityRole="button"
-              onPress={() => onSelectPlan(plan)}
+              onPress={() =>
+                onSelectPlan({
+                  ...plan,
+                  price: durationPrice,
+                  billingPeriod: effectiveBillingPeriod,
+                })
+              }
               style={styles.planButton}
             >
               <Text style={styles.planButtonText}>{t('choosePlan')}</Text>
               <Ionicons name="arrow-forward" size={16} color={colors.background} />
             </Pressable>
           </View>
-        ))
+          );
+        })
       )}
       <View style={styles.bottomSpacer} />
     </>
@@ -1618,9 +3390,11 @@ function PlansScreen({ onSelectPlan }: { onSelectPlan: (plan: MembershipPlan) =>
 }
 
 function PaymentScreen({
+  activeCoupon,
   plan,
   onBack,
 }: {
+  activeCoupon: ActiveCoupon | null;
   plan: MembershipPlan;
   onBack: () => void;
 }) {
@@ -1668,12 +3442,17 @@ function PaymentScreen({
     setReloadKey((key) => key + 1);
   };
 
-  const price = plan.price.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
+  const effectivePrice = applyCouponDiscount(plan.price, activeCoupon);
+  const hasDiscount = activeCoupon !== null && effectivePrice < plan.price;
+  const originalPriceFormatted = plan.price.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
+    maximumFractionDigits: 2,
+  });
+  const price = effectivePrice.toLocaleString(language === 'es' ? 'es-VE' : 'en-US', {
     maximumFractionDigits: 2,
   });
   const exchangeRate = settings?.usdToVesRate ?? null;
   const convertedPrice =
-    exchangeRate === null ? null : plan.price * exchangeRate;
+    exchangeRate === null ? null : effectivePrice * exchangeRate;
   const formattedExchangeRate =
     exchangeRate === null
       ? null
@@ -1691,6 +3470,7 @@ function PaymentScreen({
     const message = [
       t('paymentWhatsAppIntro'),
       `${t('paymentWhatsAppPlan')}: ${plan.name}`,
+      hasDiscount && activeCoupon ? `Cupón aplicado: ${activeCoupon.code}` : null,
       `${t('paymentWhatsAppUsd')}: USD ${price}`,
       formattedConvertedPrice
         ? `${t('paymentWhatsAppVes')}: Bs. ${formattedConvertedPrice}`
@@ -1721,11 +3501,14 @@ function PaymentScreen({
         <Text style={styles.planName}>{plan.name}</Text>
         <Text style={styles.planDescription}>{plan.description}</Text>
         <View style={styles.planPriceRow}>
+          {hasDiscount && (
+            <Text style={styles.planOriginalPrice}>{originalPriceFormatted}</Text>
+          )}
           <Text style={styles.planPrice}>{price}</Text>
           <View style={styles.planPriceDetails}>
             <Text style={styles.planCurrency}>{plan.currency}</Text>
             <Text style={styles.planPeriod}>
-              {plan.billingPeriod === 'year' ? t('perYear') : t('perMonth')}
+              {getPlanPeriodLabel(plan.billingPeriod, t)}
             </Text>
           </View>
         </View>
@@ -1863,8 +3646,281 @@ function ClassCard({
   );
 }
 
-function TrainingScreen() {
-  const { colors, styles, t } = useAppTheme();
+function getCurrentWeekday(): WeekdayId {
+  const weekdaysByDateIndex: WeekdayId[] = [
+    'sunday',
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+  ];
+  return weekdaysByDateIndex[new Date().getDay()] ?? 'monday';
+}
+
+function formatRoutineTime(totalSeconds: number) {
+  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+  const seconds = (totalSeconds % 60).toString().padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
+
+function TrainingScreen({ memberId }: { memberId: string }) {
+  const { colors, styles, t, language } = useAppTheme();
+  const storageKey = `${WEEKLY_WORKOUT_STORAGE_KEY}:${memberId}`;
+  const [selectedDay, setSelectedDay] = useState<WeekdayId>(getCurrentWeekday);
+  const [weeklyPlan, setWeeklyPlan] = useState<WeeklyWorkoutPlan>(createDefaultWorkoutPlan);
+  const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
+  const [hasSaveError, setHasSaveError] = useState(false);
+  const [durationDraft, setDurationDraft] = useState('45');
+  const [currentTime, setCurrentTime] = useState(Date.now);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const selectedPlan = weeklyPlan[selectedDay];
+  const routineOptions = routines.map((routine) => ({
+    ...routine,
+    label: language === 'es' || !routine.nameEn.trim() ? routine.nameEs : routine.nameEn,
+  }));
+  const dayLabels: Record<WeekdayId, string> = language === 'es'
+    ? {
+        monday: 'Lun',
+        tuesday: 'Mar',
+        wednesday: 'Mié',
+        thursday: 'Jue',
+        friday: 'Vie',
+        saturday: 'Sáb',
+        sunday: 'Dom',
+      }
+    : {
+        monday: 'Mon',
+        tuesday: 'Tue',
+        wednesday: 'Wed',
+        thursday: 'Thu',
+        friday: 'Fri',
+        saturday: 'Sat',
+        sunday: 'Sun',
+      };
+
+  useEffect(() => {
+    let active = true;
+    setLoadState('loading');
+    setLoadedStorageKey(null);
+
+    const loadWorkoutPlan = async () => {
+      try {
+        const savedPlan = await AsyncStorage.getItem(storageKey);
+        let availableRoutines: WorkoutRoutine[];
+        if (isSupabaseConfigured) {
+          const { data, error } = await getSupabaseClient()
+            .from('workout_routines')
+            .select('id, name_es, name_en, description, default_duration_minutes, is_rest_day')
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('name_es', { ascending: true });
+          if (error) throw error;
+          availableRoutines = (data ?? []).map(parseWorkoutRoutine);
+        } else {
+          availableRoutines = FALLBACK_WORKOUT_ROUTINES;
+        }
+
+        const loadedPlan = savedPlan === null
+          ? createDefaultWorkoutPlan()
+          : parseWeeklyWorkoutPlan(JSON.parse(savedPlan));
+        const availableRoutineIds = new Set(availableRoutines.map((routine) => routine.id));
+        const plan = { ...loadedPlan };
+        for (const day of WEEKDAY_IDS) {
+          const dayPlan = plan[day];
+          if (dayPlan.routineId !== null && !availableRoutineIds.has(dayPlan.routineId)) {
+            plan[day] = {
+              ...dayPlan,
+              routineId: null,
+              endsAt: null,
+              pausedRemainingSeconds: null,
+              completed: false,
+            };
+          }
+        }
+
+        if (active) {
+          setRoutines(availableRoutines);
+          setWeeklyPlan(plan);
+          setLoadedStorageKey(storageKey);
+          setLoadState('ready');
+        }
+      } catch (error) {
+        console.error('Unable to load the saved weekly workout plan.', error);
+        if (active) setLoadState('error');
+      }
+    };
+
+    void loadWorkoutPlan();
+    return () => {
+      active = false;
+    };
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (loadState !== 'ready' || loadedStorageKey !== storageKey) return;
+
+    let active = true;
+    const savedPlan = JSON.stringify(weeklyPlan);
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        await AsyncStorage.setItem(storageKey, savedPlan);
+        if (active) setHasSaveError(false);
+      } catch (error) {
+        console.error('Unable to save the weekly workout plan.', error);
+        if (active) setHasSaveError(true);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [loadState, loadedStorageKey, storageKey, weeklyPlan]);
+
+  useEffect(() => {
+    if (loadState === 'ready') {
+      setDurationDraft(String(selectedPlan.durationMinutes));
+    }
+  }, [loadState, selectedDay, selectedPlan.durationMinutes]);
+
+  const hasRunningTimer = WEEKDAY_IDS.some((day) => weeklyPlan[day].endsAt !== null);
+  useEffect(() => {
+    if (loadState !== 'ready' || !hasRunningTimer) return;
+
+    const intervalId = setInterval(() => {
+      const now = Date.now();
+      setCurrentTime(now);
+      setWeeklyPlan((currentPlan) => {
+        let changed = false;
+        const nextPlan = { ...currentPlan };
+
+        for (const day of WEEKDAY_IDS) {
+          const dailyPlan = currentPlan[day];
+          if (dailyPlan.endsAt !== null && dailyPlan.endsAt <= now) {
+            nextPlan[day] = {
+              ...dailyPlan,
+              endsAt: null,
+              pausedRemainingSeconds: 0,
+              completed: true,
+            };
+            changed = true;
+          }
+        }
+
+        return changed ? nextPlan : currentPlan;
+      });
+    }, 1000);
+
+    return () => clearInterval(intervalId);
+  }, [hasRunningTimer, loadState]);
+
+  const updateSelectedPlan = (changes: Partial<DailyWorkoutPlan>) => {
+    setWeeklyPlan((currentPlan) => ({
+      ...currentPlan,
+      [selectedDay]: { ...currentPlan[selectedDay], ...changes },
+    }));
+  };
+
+  const handleDurationChange = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 3);
+    setDurationDraft(digits);
+    const durationMinutes = Number(digits);
+    if (digits && durationMinutes >= 1 && durationMinutes <= 240) {
+      updateSelectedPlan({
+        durationMinutes,
+        endsAt: null,
+        pausedRemainingSeconds: null,
+        completed: false,
+      });
+    }
+  };
+
+  const durationMinutes = Number(durationDraft);
+  const isDurationValid =
+    /^\d+$/.test(durationDraft) &&
+    durationMinutes >= 1 &&
+    durationMinutes <= 240 &&
+    durationMinutes === selectedPlan.durationMinutes;
+  const selectedRoutine = routineOptions.find(
+    (routine) => routine.id === selectedPlan.routineId,
+  );
+  const isRestDay = selectedRoutine?.isRestDay ?? false;
+  const isTimerRunning = selectedPlan.endsAt !== null;
+  const remainingSeconds = isRestDay || selectedPlan.routineId === null
+    ? 0
+    : selectedPlan.endsAt !== null
+      ? Math.max(0, Math.ceil((selectedPlan.endsAt - currentTime) / 1000))
+      : selectedPlan.completed
+        ? 0
+        : selectedPlan.pausedRemainingSeconds ?? selectedPlan.durationMinutes * 60;
+  const timerStatus = isRestDay
+    ? t('restDay')
+    : selectedPlan.routineId === null
+      ? t('timerNeedsRoutine')
+      : isTimerRunning
+        ? t('timerRunning')
+        : selectedPlan.completed
+          ? t('timerCompleted')
+          : selectedPlan.pausedRemainingSeconds !== null
+            ? t('timerPaused')
+            : t('timerReady');
+  const hasSelectedWorkout =
+    loadState === 'ready' &&
+    selectedPlan.routineId !== null &&
+    !isRestDay;
+  const canToggleTimer =
+    hasSelectedWorkout &&
+    (isTimerRunning ||
+      (selectedPlan.pausedRemainingSeconds !== null && !selectedPlan.completed) ||
+      isDurationValid);
+  const heroTitle = selectedRoutine?.label ?? t('chooseRoutineForDay');
+  const heroSubtitle = isRestDay
+    ? selectedRoutine?.description || t('restDay')
+    : selectedPlan.routineId === null
+      ? t('chooseRoutine')
+      : `${selectedPlan.durationMinutes} ${t('workoutsShort')}${selectedRoutine?.description ? ` · ${selectedRoutine.description}` : ''}`;
+
+  const toggleTimer = () => {
+    if (!canToggleTimer) return;
+
+    const now = Date.now();
+    setCurrentTime(now);
+    if (selectedPlan.endsAt !== null) {
+      const secondsLeft = Math.max(
+        0,
+        Math.ceil((selectedPlan.endsAt - now) / 1000),
+      );
+      updateSelectedPlan({
+        endsAt: null,
+        pausedRemainingSeconds: secondsLeft,
+        completed: secondsLeft === 0,
+      });
+      return;
+    }
+
+    const secondsToRun =
+      selectedPlan.completed
+        ? selectedPlan.durationMinutes * 60
+        : selectedPlan.pausedRemainingSeconds ?? selectedPlan.durationMinutes * 60;
+    updateSelectedPlan({
+      endsAt: now + secondsToRun * 1000,
+      pausedRemainingSeconds: null,
+      completed: false,
+    });
+  };
+
+  const resetTimer = () => {
+    setCurrentTime(Date.now());
+    updateSelectedPlan({
+      endsAt: null,
+      pausedRemainingSeconds: null,
+      completed: false,
+    });
+  };
+
   return (
     <>
       <Header />
@@ -1873,47 +3929,262 @@ function TrainingScreen() {
       <Text style={[styles.subtitle, styles.pageSubtitle]}>
         {t('routinesSubtitle')}
       </Text>
-      <ImageBackground
-        source={{ uri: heroImage }}
-        imageStyle={styles.heroImage}
-        style={[styles.hero, styles.trainingHero]}
-      >
-        <View style={styles.heroShade} />
-        <View style={styles.heroContent}>
-          <View style={styles.liveBadge}>
-            <View style={styles.liveDot} />
-            <Text style={styles.liveText}>{t('todaysPlan')}</Text>
-          </View>
-          <View>
-            <Text style={styles.heroTitle}>{t('fullBody')}</Text>
-            <Text style={styles.trainingMeta}>{t('intermediateWorkout')}</Text>
-          </View>
+
+      {loadState === 'loading' ? (
+        <View style={styles.planMessageCard}>
+          <ActivityIndicator size="small" color={colors.purple} />
+          <Text style={styles.planMessageText}>{t('workoutPlanLoading')}</Text>
         </View>
-      </ImageBackground>
-      <Text style={[styles.sectionTitle, styles.listHeading]}>{t('progress')}</Text>
-      <View style={styles.weekCard}>
-        <View style={styles.progressRow}>
-          <View style={styles.progressIcon}>
-            <Ionicons name="barbell-outline" size={19} color={colors.greenAccent} />
-          </View>
-          <View style={styles.progressCopy}>
-            <Text style={styles.membershipName}>{t('workouts')}</Text>
-            <Text style={styles.classCoach}>{t('thisMonth')}</Text>
-          </View>
-          <Text style={styles.progressValue}>12<Text style={styles.weekGoal}> / 16</Text></Text>
+      ) : loadState === 'error' ? (
+        <View style={styles.planMessageCard}>
+          <Text style={styles.planMessageTitle}>{t('workoutPlanLoadError')}</Text>
         </View>
-        <View style={styles.progressTrack}>
-          <View style={styles.progressFill} />
-        </View>
-      </View>
+      ) : (
+        <>
+          <View style={styles.routineDayCard}>
+            <Text style={styles.cardEyebrow}>{t('chooseWorkoutDay')}</Text>
+            <View style={styles.routineDayRow}>
+              {WEEKDAY_IDS.map((day) => {
+                const isSelected = selectedDay === day;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    key={day}
+                    onPress={() => setSelectedDay(day)}
+                    style={[
+                      styles.routineDayButton,
+                      isSelected && styles.routineDayButtonSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.routineDayText,
+                        isSelected && styles.routineDayTextSelected,
+                      ]}
+                    >
+                      {dayLabels[day]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <ImageBackground
+            source={{ uri: heroImage }}
+            imageStyle={styles.heroImage}
+            style={[styles.hero, styles.trainingHero]}
+          >
+            <View style={styles.heroShade} />
+            <View style={styles.heroContent}>
+              <View style={styles.liveBadge}>
+                <View style={styles.liveDot} />
+                <Text style={styles.liveText}>{t('workoutForDay')}</Text>
+              </View>
+              <View>
+                <Text style={styles.heroTitle}>{heroTitle}</Text>
+                <Text style={styles.trainingMeta}>{heroSubtitle}</Text>
+              </View>
+            </View>
+          </ImageBackground>
+
+          <View style={styles.routineSectionCard}>
+            <Text style={styles.sectionTitle}>{t('chooseRoutine')}</Text>
+            <Text style={styles.routineSectionDescription}>
+              {t('chooseRoutineForDay')}
+            </Text>
+            <View style={styles.routineOptions}>
+              {routineOptions.map((routine) => {
+                const isSelected = selectedPlan.routineId === routine.id;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    key={routine.id}
+                    onPress={() => {
+                      const durationMinutes = routine.isRestDay
+                        ? selectedPlan.durationMinutes
+                        : routine.defaultDurationMinutes;
+                      setDurationDraft(String(durationMinutes));
+                      updateSelectedPlan({
+                        routineId: routine.id,
+                        durationMinutes,
+                        endsAt: null,
+                        pausedRemainingSeconds: null,
+                        completed: false,
+                      });
+                    }}
+                    style={[
+                      styles.routineOptionButton,
+                      isSelected && styles.routineOptionButtonSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.routineOptionText,
+                        isSelected && styles.routineOptionTextSelected,
+                      ]}
+                    >
+                      {routine.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {routineOptions.length === 0 ? (
+              <Text style={styles.routineSectionDescription}>{t('workoutCatalogEmpty')}</Text>
+            ) : null}
+
+            <View style={styles.routineDurationRow}>
+              <Text style={styles.routineDurationLabel}>{t('routineDuration')}</Text>
+              <View style={styles.routineDurationField}>
+                <TextInput
+                  accessibilityLabel={t('routineDuration')}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  onBlur={() => {
+                    if (!isDurationValid) {
+                      setDurationDraft(String(selectedPlan.durationMinutes));
+                    }
+                  }}
+                  onChangeText={handleDurationChange}
+                  style={styles.routineDurationInput}
+                  value={durationDraft}
+                />
+                <Text style={styles.routineDurationUnit}>{t('workoutsShort')}</Text>
+              </View>
+            </View>
+            {!isDurationValid ? (
+              <Text style={styles.routineValidationText}>{t('invalidDuration')}</Text>
+            ) : null}
+            {hasSaveError ? (
+              <Text style={styles.routineValidationText}>{t('workoutPlanSaveError')}</Text>
+            ) : null}
+
+            <View style={styles.routineTimerCard}>
+              <Text style={styles.cardEyebrow}>{t('remainingTime')}</Text>
+              <Text
+                style={styles.routineTimerValue}
+              >
+                {isRestDay || selectedPlan.routineId === null
+                  ? '--:--'
+                  : formatRoutineTime(remainingSeconds)}
+              </Text>
+              <Text style={styles.routineTimerStatus}>{timerStatus}</Text>
+              <View style={styles.routineTimerActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!canToggleTimer}
+                  onPress={toggleTimer}
+                  style={[
+                    styles.routineTimerButton,
+                    styles.routineTimerButtonPrimary,
+                    !canToggleTimer && styles.routineTimerButtonDisabled,
+                  ]}
+                >
+                  <Ionicons
+                    name={isTimerRunning ? 'pause' : 'play'}
+                    size={17}
+                    color={colors.background}
+                  />
+                  <Text style={styles.routineTimerButtonPrimaryText}>
+                    {isTimerRunning
+                      ? t('timerPause')
+                      : selectedPlan.pausedRemainingSeconds !== null && !selectedPlan.completed
+                        ? t('timerResume')
+                        : t('timerStart')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('timerReset')}
+                  disabled={!hasSelectedWorkout}
+                  onPress={resetTimer}
+                  style={[
+                    styles.routineTimerButton,
+                    styles.routineTimerButtonSecondary,
+                    !hasSelectedWorkout && styles.routineTimerButtonDisabled,
+                  ]}
+                >
+                  <Ionicons name="refresh" size={17} color={colors.text} />
+                  <Text style={styles.routineTimerButtonSecondaryText}>
+                    {t('timerReset')}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </>
+      )}
       <View style={styles.bottomSpacer} />
     </>
   );
 }
 
+function MemberAvatar({
+  memberName,
+  avatarUri,
+  onPress,
+}: {
+  memberName: string;
+  avatarUri: string | null;
+  onPress?: () => void;
+}) {
+  const { colors, styles, t } = useAppTheme();
+  const initial = memberName.trim().charAt(0).toUpperCase() || 'S';
+
+  const avatarContent = (
+    <View style={styles.avatarLarge}>
+      {avatarUri ? (
+        <Image source={{ uri: avatarUri }} style={styles.avatarLargeImage} />
+      ) : (
+        <Text style={styles.avatarText}>{initial}</Text>
+      )}
+    </View>
+  );
+
+  if (!onPress) return avatarContent;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('changePhoto')}
+      onPress={onPress}
+      style={styles.avatarButton}
+    >
+      {avatarContent}
+      <View style={styles.avatarEditBadge}>
+        <Ionicons name="camera" size={13} color={colors.background} />
+      </View>
+    </Pressable>
+  );
+}
+
+function formatRemainingMembershipDays(endsAt: string | null, language: Language) {
+  if (!endsAt) return null;
+  const endsMs = Date.parse(endsAt);
+  if (!Number.isFinite(endsMs)) return null;
+  const remainingMs = endsMs - Date.now();
+  if (remainingMs <= 0) return null;
+  const daysLeft = Math.max(1, Math.ceil(remainingMs / (1000 * 60 * 60 * 24)));
+  if (language === 'es') {
+    return daysLeft === 1 ? 'Queda 1 día' : `Quedan ${daysLeft} días`;
+  }
+  return daysLeft === 1 ? '1 day left' : `${daysLeft} days left`;
+}
+
 function ProfileScreen({
   memberName,
   memberEmail,
+  memberPhone,
+  memberBirthDate,
+  memberAvatarUri,
+  memberCoverUri,
+  memberTags,
+  membership,
+  onUpdateAvatar,
+  onUpdateCover,
   onOpenPreferences,
   onOpenEditProfile,
   onOpenSupport,
@@ -1921,34 +4192,158 @@ function ProfileScreen({
 }: {
   memberName: string;
   memberEmail: string;
+  memberPhone: string;
+  memberBirthDate: string;
+  memberAvatarUri: string | null;
+  memberCoverUri: string | null;
+  memberTags: MemberTagItem[];
+  membership: MemberMembership;
+  onUpdateAvatar: (uri: string | null) => Promise<void>;
+  onUpdateCover: (uri: string | null) => Promise<void>;
   onOpenPreferences: () => void;
   onOpenEditProfile: () => void;
   onOpenSupport: () => void;
   onSignOut: () => void;
 }) {
-  const { colors, styles, t } = useAppTheme();
+  const { colors, styles, language, t } = useAppTheme();
+  const remainingDaysText = membership.status === 'active'
+    ? formatRemainingMembershipDays(membership.endsAt, language)
+    : null;
+  const membershipName = membership.status === 'active'
+    ? membership.planName ?? t('membershipActiveStatus')
+    : membership.status === 'inactive'
+      ? t('membershipInactive')
+      : membership.status === 'loading'
+        ? t('membershipChecking')
+        : t('membershipUnavailable');
+  const openCoverPicker = () =>
+    promptMemberImageUpdate({
+      title: t('coverPhoto'),
+      message: t('chooseCoverSource'),
+      removeLabel: t('removeCover'),
+      hasPhoto: Boolean(memberCoverUri),
+      aspect: [16, 9],
+      onSelectPhoto: (uri) => onUpdateCover(uri),
+      onRemovePhoto: () => onUpdateCover(null),
+      t,
+    });
   return (
     <>
       <Header />
       <Text style={styles.eyebrow}>{t('yourAccount')}</Text>
       <Text style={styles.title}>{t('navProfile')}<Text style={styles.titleAccent}>.</Text></Text>
       <View style={styles.profileCard}>
-        <View style={styles.avatarLarge}>
-          <Text style={styles.avatarText}>{memberName.charAt(0).toUpperCase()}</Text>
-        </View>
-        <Text style={styles.profileName}>{memberName}</Text>
-        <Text style={styles.profileEmail}>{memberEmail}</Text>
-        <Text style={styles.classCoach}>{t('memberSince')}</Text>
-        <View style={styles.profileDivider} />
-        <View style={styles.profileMembership}>
-          <View style={styles.membershipIcon}>
-            <Ionicons name="sparkles" size={18} color={colors.greenAccent} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={memberCoverUri ? t('changeCover') : t('addCover')}
+          onPress={openCoverPicker}
+          style={styles.coverBanner}
+        >
+          {memberCoverUri ? (
+            <Image
+              source={{ uri: memberCoverUri }}
+              resizeMode="cover"
+              style={styles.coverBannerImage}
+            />
+          ) : (
+            <View style={styles.coverBannerPlaceholder}>
+              <Ionicons name="sparkles-outline" size={22} color={colors.purpleMuted} />
+            </View>
+          )}
+          <View style={styles.coverEditPill}>
+            <Ionicons name="camera-outline" size={13} color={colors.text} />
+            <Text style={styles.coverEditPillText}>
+              {memberCoverUri ? t('changeCover') : t('addCover')}
+            </Text>
           </View>
-          <View style={styles.membershipInfo}>
-            <Text style={styles.cardEyebrow}>{t('activeMembership')}</Text>
-            <Text style={styles.membershipName}>{t('membershipBlack')}</Text>
+        </Pressable>
+        <View style={styles.profileCardBody}>
+          <View style={styles.profileAvatarOverlap}>
+            <MemberAvatar
+              memberName={memberName}
+              avatarUri={memberAvatarUri}
+              onPress={() =>
+                promptMemberImageUpdate({
+                  title: t('profilePhoto'),
+                  message: t('choosePhotoSource'),
+                  removeLabel: t('removePhoto'),
+                  hasPhoto: Boolean(memberAvatarUri),
+                  aspect: [1, 1],
+                  onSelectPhoto: (uri) => onUpdateAvatar(uri),
+                  onRemovePhoto: () => onUpdateAvatar(null),
+                  t,
+                })
+              }
+            />
           </View>
-          <Ionicons name="chevron-forward" size={17} color={colors.muted} />
+          <Text style={styles.profileName}>{memberName}</Text>
+          <Text style={styles.profileEmail}>{memberEmail}</Text>
+          <Text style={styles.classCoach}>{t('memberSince')}</Text>
+          {memberTags.length > 0 && (
+            <View style={styles.memberTagsRow}>
+              {memberTags.map((tag) => (
+                <View key={tag.id} style={[styles.memberTagChip, { borderColor: tag.color }]}>
+                  {tag.iconUrl ? (
+                    <Image source={{ uri: tag.iconUrl }} style={styles.memberTagIcon} />
+                  ) : (
+                    <View style={[styles.memberTagDot, { backgroundColor: tag.color }]} />
+                  )}
+                  <Text style={styles.memberTagText}>{tag.name}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              !memberPhone || !memberBirthDate
+                ? t('completePersonalData')
+                : t('updatePersonalData')
+            }
+            onPress={onOpenEditProfile}
+            style={styles.profileDetailsGrid}
+          >
+            <View style={styles.profileDetailItem}>
+              <Ionicons name="call-outline" size={14} color={colors.purpleMuted} />
+              <Text style={styles.profileDetailLabel}>{t('profilePhoneLabel')}:</Text>
+              <Text style={styles.profileDetailValue}>
+                {memberPhone || t('notRegistered')}
+              </Text>
+            </View>
+            <View style={styles.profileDetailItem}>
+              <Ionicons name="calendar-outline" size={14} color={colors.purpleMuted} />
+              <Text style={styles.profileDetailLabel}>{t('profileBirthDateLabel')}:</Text>
+              <Text style={styles.profileDetailValue}>
+                {memberBirthDate ? formatBirthDateDisplay(memberBirthDate) : t('notRegistered')}
+              </Text>
+            </View>
+            <View style={styles.profileDetailActionRow}>
+              <Ionicons name="create-outline" size={14} color={colors.purple} />
+              <Text style={styles.profileDetailActionText}>
+                {!memberPhone || !memberBirthDate
+                  ? t('completePersonalData')
+                  : t('updatePersonalData')}
+              </Text>
+            </View>
+          </Pressable>
+          <View style={styles.profileDivider} />
+          <View style={styles.profileMembership}>
+            <View style={styles.membershipIcon}>
+              <Ionicons name="sparkles" size={18} color={colors.greenAccent} />
+            </View>
+            <View style={styles.membershipInfo}>
+              <Text style={styles.cardEyebrow}>
+                {membership.status === 'active' ? t('activeMembership') : t('membership')}
+              </Text>
+              <Text style={styles.membershipName}>{membershipName}</Text>
+            </View>
+            {remainingDaysText && (
+              <View style={styles.membershipDaysBadge}>
+                <Text style={styles.membershipDaysText}>{remainingDaysText}</Text>
+              </View>
+            )}
+            <Ionicons name="chevron-forward" size={17} color={colors.muted} />
+          </View>
         </View>
       </View>
       <Pressable
@@ -1996,16 +4391,6 @@ function ProfileScreen({
 function SupportScreen({ onBack }: { onBack: () => void }) {
   const { colors, styles, t } = useAppTheme();
 
-  const openWhatsApp = async () => {
-    const url = `https://wa.me/${supportWhatsAppNumber}?text=${encodeURIComponent(t('whatsappMessage'))}`;
-    try {
-      await Linking.openURL(url);
-    } catch (error) {
-      console.error('Unable to open Stargym WhatsApp support link.', error);
-      Alert.alert(t('whatsappUnavailable'), t('whatsappErrorDetails'));
-    }
-  };
-
   return (
     <>
       <Header />
@@ -2020,7 +4405,7 @@ function SupportScreen({ onBack }: { onBack: () => void }) {
         <Text style={styles.supportNumber}>{supportWhatsAppDisplay}</Text>
         <Pressable
           accessibilityRole="button"
-          onPress={openWhatsApp}
+          onPress={() => void openSupportWhatsApp(t)}
           style={[styles.primaryActionButton, styles.supportButton]}
         >
           <Ionicons name="logo-whatsapp" size={18} color={colors.background} />
@@ -2060,8 +4445,6 @@ function PreferencesScreen({
     styles,
     isDark,
     toggleTheme,
-    language,
-    setLanguage,
     notificationsEnabled,
     setNotificationsEnabled,
     t,
@@ -2140,36 +4523,6 @@ function PreferencesScreen({
         />
       </View>
 
-      <Text style={styles.preferenceSectionLabel}>{t('language').toUpperCase()}</Text>
-      <View style={styles.preferenceCard}>
-        <View style={styles.preferenceDescription}>
-          <Text style={styles.preferenceTitle}>{t('language')}</Text>
-        </View>
-        <View style={styles.preferenceOptions}>
-          {(['es', 'en'] as const).map((option) => {
-            const selected = language === option;
-            return (
-              <Pressable
-                key={option}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => setLanguage(option)}
-                style={[styles.preferenceChoice, selected && styles.preferenceChoiceSelected]}
-              >
-                <Text
-                  style={[
-                    styles.preferenceChoiceText,
-                    selected && styles.preferenceChoiceTextSelected,
-                  ]}
-                >
-                  {option === 'es' ? t('spanish') : t('english')}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
       <Text style={styles.preferenceSectionLabel}>{t('profileInformation').toUpperCase()}</Text>
       <Pressable
         accessibilityRole="button"
@@ -2189,22 +4542,66 @@ function PreferencesScreen({
 function EditProfileScreen({
   memberName,
   memberEmail,
+  memberPhone,
+  memberBirthDate,
+  memberAvatarUri,
+  memberCoverUri,
+  onUpdateAvatar,
+  onUpdateCover,
   onBack,
   onSave,
 }: {
   memberName: string;
   memberEmail: string;
+  memberPhone: string;
+  memberBirthDate: string;
+  memberAvatarUri: string | null;
+  memberCoverUri: string | null;
+  onUpdateAvatar: (uri: string | null) => Promise<void>;
+  onUpdateCover: (uri: string | null) => Promise<void>;
   onBack: () => void;
-  onSave: (name: string, email: string) => void;
+  onSave: (name: string, email: string, phone: string, birthDate: string) => Promise<void>;
 }) {
-  const { colors, styles, t } = useAppTheme();
+  const { colors, styles, t, notify } = useAppTheme();
   const [name, setName] = useState(memberName);
   const [email, setEmail] = useState(memberEmail);
+  const [phone, setPhone] = useState(memberPhone);
+  const [birthDate, setBirthDate] = useState(
+    memberBirthDate ? formatBirthDateDisplay(memberBirthDate) : '',
+  );
   const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
-  const save = () => {
+  const handlePhotoAction = () =>
+    promptMemberImageUpdate({
+      title: t('profilePhoto'),
+      message: t('choosePhotoSource'),
+      removeLabel: t('removePhoto'),
+      hasPhoto: Boolean(memberAvatarUri),
+      aspect: [1, 1],
+      onSelectPhoto: (uri) => onUpdateAvatar(uri),
+      onRemovePhoto: () => onUpdateAvatar(null),
+      t,
+    });
+
+  const handleCoverAction = () =>
+    promptMemberImageUpdate({
+      title: t('coverPhoto'),
+      message: t('chooseCoverSource'),
+      removeLabel: t('removeCover'),
+      hasPhoto: Boolean(memberCoverUri),
+      aspect: [16, 9],
+      onSelectPhoto: (uri) => onUpdateCover(uri),
+      onRemovePhoto: () => onUpdateCover(null),
+      t,
+    });
+
+  const save = async () => {
+    if (isSaving) return;
     const cleanName = name.trim();
     const cleanEmail = email.trim();
+    const cleanPhoneInput = phone.trim();
+    const cleanBirthDateInput = birthDate.trim();
     if (!cleanName) {
       setError(t('nameRequired'));
       return;
@@ -2213,8 +4610,38 @@ function EditProfileScreen({
       setError(t('invalidEmail'));
       return;
     }
-    Alert.alert(t('saved'), t('savedDescription'));
-    onSave(cleanName, cleanEmail);
+    if (cleanPhoneInput && !isValidPhoneNumber(cleanPhoneInput)) {
+      setError(t('invalidPhone'));
+      return;
+    }
+    const parsedBirthDate = cleanBirthDateInput
+      ? parseBirthDateToIso(cleanBirthDateInput)
+      : '';
+    if (cleanBirthDateInput && !parsedBirthDate) {
+      setError(t('invalidBirthDate'));
+      return;
+    }
+
+    setIsSaving(true);
+    setError('');
+    try {
+      await onSave(
+        cleanName,
+        cleanEmail,
+        cleanPhoneInput ? normalizePhoneNumber(cleanPhoneInput) : '',
+        parsedBirthDate ?? '',
+      );
+      notify(t('saved'), t('savedDescription'));
+    } catch (saveError) {
+      console.error('Unable to save the member profile.', saveError);
+      setError(
+        saveError instanceof Error && saveError.message === t('phoneAlreadyLinked')
+          ? saveError.message
+          : t('profileSaveFailed'),
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -2222,6 +4649,77 @@ function EditProfileScreen({
       <Header />
       <PageHeader title={t('editProfile')} onBack={onBack} />
       <View style={styles.profileEditCard}>
+        <View style={styles.profileAvatarPickerRow}>
+          <MemberAvatar
+            memberName={name || memberName}
+            avatarUri={memberAvatarUri}
+            onPress={handlePhotoAction}
+          />
+          <View style={styles.profileAvatarActions}>
+            <Text style={styles.authFieldLabel}>{t('profilePhoto').toUpperCase()}</Text>
+            <View style={styles.profilePhotoButtonsRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handlePhotoAction}
+                style={styles.profilePhotoButton}
+              >
+                <Ionicons name="image-outline" size={15} color={colors.purple} />
+                <Text style={styles.profilePhotoButtonText}>{t('changePhoto')}</Text>
+              </Pressable>
+              {memberAvatarUri && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void onUpdateAvatar(null)}
+                  style={styles.profilePhotoRemoveButton}
+                >
+                  <Text style={styles.profilePhotoRemoveText}>{t('removePhoto')}</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        </View>
+        <View style={styles.profileCoverEditor}>
+          <Text style={styles.authFieldLabel}>{t('coverPhoto').toUpperCase()}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={memberCoverUri ? t('changeCover') : t('addCover')}
+            onPress={handleCoverAction}
+            style={styles.profileCoverPreview}
+          >
+            {memberCoverUri ? (
+              <Image
+                source={{ uri: memberCoverUri }}
+                resizeMode="cover"
+                style={styles.coverBannerImage}
+              />
+            ) : (
+              <View style={styles.coverBannerPlaceholder}>
+                <Ionicons name="image-outline" size={22} color={colors.purpleMuted} />
+              </View>
+            )}
+          </Pressable>
+          <View style={styles.profilePhotoButtonsRow}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleCoverAction}
+              style={styles.profilePhotoButton}
+            >
+              <Ionicons name="camera-outline" size={15} color={colors.purple} />
+              <Text style={styles.profilePhotoButtonText}>
+                {memberCoverUri ? t('changeCover') : t('addCover')}
+              </Text>
+            </Pressable>
+            {memberCoverUri && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void onUpdateCover(null)}
+                style={styles.profilePhotoRemoveButton}
+              >
+                <Text style={styles.profilePhotoRemoveText}>{t('removeCover')}</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
         <AuthField
           label={t('name')}
           placeholder={t('yourName')}
@@ -2247,16 +4745,44 @@ function EditProfileScreen({
           autoCapitalize="none"
           textContentType="emailAddress"
         />
+        <AuthField
+          label={t('phone')}
+          placeholder={t('phonePlaceholder')}
+          value={phone}
+          onChangeText={(value) => {
+            setPhone(value);
+            setError('');
+          }}
+          icon="call-outline"
+          keyboardType="phone-pad"
+          textContentType="telephoneNumber"
+        />
+        <AuthField
+          label={t('birthDate')}
+          placeholder={t('birthDatePlaceholder')}
+          value={birthDate}
+          onChangeText={(value) => {
+            setBirthDate(formatBirthDateInput(value));
+            setError('');
+          }}
+          icon="calendar-outline"
+          keyboardType="number-pad"
+          maxLength={10}
+        />
         {error ? (
           <Text accessibilityRole="alert" style={styles.authError}>{error}</Text>
         ) : null}
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: isSaving, busy: isSaving }}
+          disabled={isSaving}
           onPress={save}
           style={[styles.authPrimaryButton, styles.saveProfileButton]}
         >
-          <Text style={styles.authPrimaryText}>{t('saveChanges')}</Text>
-          <Ionicons name="checkmark" size={18} color={colors.background} />
+          <Text style={styles.authPrimaryText}>
+            {isSaving ? t('savingProfile') : t('saveChanges')}
+          </Text>
+          {!isSaving && <Ionicons name="checkmark" size={18} color={colors.background} />}
         </Pressable>
       </View>
     </>
@@ -2272,6 +4798,149 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  appNotificationToastWrap: {
+    position: 'absolute',
+    top: 14,
+    left: 16,
+    right: 16,
+    zIndex: 50,
+  },
+  appNotificationToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    borderRadius: 18,
+    backgroundColor: colors.purple,
+    borderWidth: 2,
+    borderColor: colors.greenAccent,
+    shadowColor: colors.purple,
+    shadowOpacity: 0.42,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+  appNotificationBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.greenAccent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appNotificationCopy: {
+    flex: 1,
+  },
+  appNotificationTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  appNotificationMessage: {
+    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  couponModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(12, 9, 18, 0.72)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  couponModalCard: {
+    borderRadius: 22,
+    padding: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  couponModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  couponModalTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  couponModalSubtitle: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  couponActiveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: colors.purpleSurface,
+    borderWidth: 1,
+    borderColor: colors.purpleBorder,
+    marginBottom: 14,
+  },
+  couponActiveText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  planOriginalPrice: {
+    color: colors.muted,
+    fontSize: 18,
+    fontWeight: '600',
+    textDecorationLine: 'line-through',
+    marginRight: 4,
+  },
+  planDurationToggle: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 11,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  planDurationToggleText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  planDurationMenu: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  planDurationOption: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  planDurationOptionSelected: {
+    backgroundColor: colors.purpleSurface,
+    borderColor: colors.purpleBorder,
+  },
+  planDurationOptionText: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  planDurationOptionTextSelected: {
+    color: colors.purple,
+    fontWeight: '700',
+  },
   authLoading: {
     flex: 1,
     alignItems: 'center',
@@ -2281,11 +4950,14 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 8,
   },
+  authKeyboardView: {
+    flex: 1,
+  },
   authScroll: {
     flexGrow: 1,
     paddingHorizontal: 22,
     paddingTop: 14,
-    paddingBottom: 15,
+    paddingBottom: 36,
   },
   authTop: {
     minHeight: 44,
@@ -2478,6 +5150,40 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  languageButton: {
+    height: 36,
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  languageButtonText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  whatsappSupportButton: {
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  whatsappSupportText: {
+    color: colors.greenAccent,
+    fontSize: 11,
+    fontWeight: '600',
+  },
   brandName: {
     color: colors.text,
     fontSize: 14,
@@ -2551,6 +5257,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     padding: 18,
     justifyContent: 'space-between',
   },
+  heroActionGroup: {
+    width: '100%',
+  },
   liveBadge: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
@@ -2580,6 +5289,42 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.5,
     marginBottom: 13,
+  },
+  heroTitleMask: {
+    ...StyleSheet.absoluteFill,
+  },
+  heroTitleMaskFrame: {
+    width: '100%',
+    position: 'relative',
+  },
+  heroTitleMaskContent: {
+    width: '100%',
+  },
+  heroTitleMaskText: {
+    color: '#FFFFFF',
+    marginBottom: 0,
+  },
+  heroTitleMaskBase: {
+    textShadowColor: 'rgba(0, 0, 0, 0.9)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 5,
+  },
+  heroTitleMaskFill: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: 'transparent',
+    overflow: 'hidden',
+  },
+  heroTitleMaskImage: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: '-14%',
+    width: '128%',
+  },
+  heroTitleMaskTint: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(168, 230, 109, 0.16)',
   },
   primaryButton: {
     alignSelf: 'flex-start',
@@ -2855,75 +5600,361 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     color: colors.imageText,
     fontSize: 11,
   },
-  progressRow: {
+  routineDayCard: {
+    padding: 14,
+    marginBottom: 13,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  routineDayRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    marginTop: 11,
   },
-  progressIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    backgroundColor: colors.purpleSurface,
+  routineDayButton: {
+    flex: 1,
+    minHeight: 38,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 11,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  progressCopy: {
-    flex: 1,
-    marginLeft: 11,
+  routineDayButtonSelected: {
+    backgroundColor: colors.greenAccent,
+    borderColor: colors.greenAccent,
   },
-  progressValue: {
-    color: colors.greenAccent,
-    fontSize: 16,
+  routineDayText: {
+    color: colors.muted,
+    fontSize: 10,
     fontWeight: '700',
   },
-  progressTrack: {
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.chartTrack,
-    marginTop: 15,
-    overflow: 'hidden',
+  routineDayTextSelected: {
+    color: colors.background,
   },
-  progressFill: {
-    width: '75%',
-    height: '100%',
-    borderRadius: 3,
+  routineSectionCard: {
+    padding: 16,
+    marginBottom: 15,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  routineSectionDescription: {
+    color: colors.muted,
+    fontSize: 11,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  routineOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  routineOptionButton: {
+    width: '48%',
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  routineOptionButtonSelected: {
+    backgroundColor: colors.purpleSurface,
+    borderColor: colors.greenAccent,
+  },
+  routineOptionText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  routineOptionTextSelected: {
+    color: colors.greenAccent,
+  },
+  routineDurationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 20,
+  },
+  routineDurationLabel: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  routineDurationField: {
+    width: 105,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  routineDurationInput: {
+    minWidth: 36,
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 4,
+  },
+  routineDurationUnit: {
+    color: colors.muted,
+    fontSize: 11,
+  },
+  routineValidationText: {
+    color: colors.danger,
+    fontSize: 10,
+    marginTop: 8,
+  },
+  routineTimerCard: {
+    alignItems: 'center',
+    padding: 16,
+    marginTop: 18,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceLight,
+  },
+  routineTimerValue: {
+    color: colors.text,
+    fontSize: 36,
+    fontWeight: '700',
+    letterSpacing: 2,
+    marginTop: 8,
+  },
+  routineTimerStatus: {
+    color: colors.muted,
+    fontSize: 11,
+    marginTop: 4,
+  },
+  routineTimerActions: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 9,
+    marginTop: 14,
+  },
+  routineTimerButton: {
+    flex: 1,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+  },
+  routineTimerButtonPrimary: {
     backgroundColor: colors.greenAccent,
   },
+  routineTimerButtonPrimaryText: {
+    color: colors.background,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  routineTimerButtonSecondary: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  routineTimerButtonSecondaryText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  routineTimerButtonDisabled: {
+    opacity: 0.45,
+  },
   profileCard: {
-    alignItems: 'center',
-    padding: 20,
     marginTop: 23,
     marginBottom: 15,
     borderRadius: 20,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  coverBanner: {
+    position: 'relative',
+    width: '100%',
+    height: 190,
+    backgroundColor: colors.purpleSurface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  coverBannerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  coverBannerPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverEditPill: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    opacity: 0.92,
+  },
+  coverEditPillText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  profileCardBody: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+  },
+  profileAvatarOverlap: {
+    marginTop: -40,
+    borderRadius: 35,
+    borderWidth: 3,
+    borderColor: colors.surface,
+    backgroundColor: colors.surface,
+  },
+  avatarButton: {
+    position: 'relative',
   },
   avatarLarge: {
-    width: 68,
-    height: 68,
-    borderRadius: 24,
+    width: 96,
+    height: 96,
+    borderRadius: 32,
     backgroundColor: colors.purpleSurface,
     borderWidth: 1,
     borderColor: colors.purpleBorder,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  avatarLargeImage: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarEditBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.greenAccent,
+    borderWidth: 2,
+    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   avatarText: {
     color: colors.greenAccent,
-    fontSize: 26,
+    fontSize: 34,
     fontWeight: '700',
   },
   profileName: {
     color: colors.text,
     fontSize: 19,
     fontWeight: '600',
+    marginTop: 12,
   },
   profileEmail: {
     color: colors.muted,
     fontSize: 12,
     marginTop: 4,
+  },
+  memberTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 10,
+  },
+  memberTagChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+  },
+  memberTagDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  memberTagIcon: {
+    width: 15,
+    height: 15,
+    borderRadius: 4,
+  },
+  memberTagText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  profileDetailsGrid: {
+    width: '100%',
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceLight,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  profileDetailItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  profileDetailLabel: {
+    color: colors.muted,
+    fontSize: 12,
+  },
+  profileDetailValue: {
+    flex: 1,
+    textAlign: 'right',
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  profileDetailActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 5,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  profileDetailActionText: {
+    color: colors.purple,
+    fontSize: 12,
+    fontWeight: '600',
   },
   profileDivider: {
     width: '100%',
@@ -2935,6 +5966,20 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  membershipDaysBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: colors.purpleSurface,
+    borderWidth: 1,
+    borderColor: colors.purpleBorder,
+  },
+  membershipDaysText: {
+    color: colors.greenAccent,
+    fontSize: 11,
+    fontWeight: '700',
   },
   profileOption: {
     flexDirection: 'row',
@@ -3048,6 +6093,60 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  profileAvatarPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 16,
+  },
+  profileCoverEditor: {
+    gap: 8,
+    marginBottom: 18,
+  },
+  profileCoverPreview: {
+    width: '100%',
+    height: 96,
+    borderRadius: 14,
+    backgroundColor: colors.purpleSurface,
+    borderWidth: 1,
+    borderColor: colors.purpleBorder,
+    overflow: 'hidden',
+  },
+  profileAvatarActions: {
+    flex: 1,
+    gap: 8,
+  },
+  profilePhotoButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  profilePhotoButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
+    backgroundColor: colors.purpleSurface,
+    borderWidth: 1,
+    borderColor: colors.purpleBorder,
+  },
+  profilePhotoButtonText: {
+    color: colors.purple,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  profilePhotoRemoveButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  profilePhotoRemoveText: {
+    color: colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
   },
   saveProfileButton: {
     marginTop: 8,
@@ -3322,6 +6421,43 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   },
   bottomSpacer: {
     height: 8,
+  },
+  missionVisionGrid: {
+    gap: 11,
+    marginBottom: 12,
+  },
+  missionVisionCard: {
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 9,
+  },
+  missionVisionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  missionVisionIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: colors.purpleSurface,
+    borderWidth: 1,
+    borderColor: colors.purpleBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  missionVisionTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  missionVisionText: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 19,
   },
   tabBar: {
     flexDirection: 'row',

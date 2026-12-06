@@ -803,6 +803,13 @@ td strong {
   border-radius: 50%;
 }
 
+.tag-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
 .tag-remove-btn {
   padding: 0 2px;
   border: 0;

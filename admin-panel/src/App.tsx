@@ -2601,6 +2601,7 @@ function TagsPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [tagName, setTagName] = useState('');
   const [tagColor, setTagColor] = useState('#7540c9');
+  const [tagIconFile, setTagIconFile] = useState<File | null>(null);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedTagId, setSelectedTagId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -2647,11 +2648,28 @@ function TagsPage() {
     setError('');
     setNotice('');
     try {
-      const { error } = await getSupabaseClient()
+      const client = getSupabaseClient();
+      let iconUrl: string | null = null;
+      if (tagIconFile) {
+        const ext = tagIconFile.name.split('.').pop()?.toLowerCase() || 'png';
+        const filePath = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: uploadError } = await client.storage
+          .from('tag-icons')
+          .upload(filePath, tagIconFile, {
+            contentType: tagIconFile.type || 'image/png',
+            upsert: true,
+          });
+        if (uploadError) throw uploadError;
+        const { data: publicData } = client.storage.from('tag-icons').getPublicUrl(filePath);
+        iconUrl = publicData.publicUrl;
+      }
+
+      const { error } = await client
         .from('member_tags')
-        .insert({ name: cleanName, color: tagColor });
+        .insert({ name: cleanName, color: tagColor, icon_url: iconUrl });
       if (error) throw error;
       setTagName('');
+      setTagIconFile(null);
       setNotice('Etiqueta creada.');
       setLoading(true);
       setReloadKey((key) => key + 1);
@@ -2759,6 +2777,14 @@ function TagsPage() {
               value={tagColor}
             />
           </label>
+          <label className="field field-wide">
+            <span>Ícono (imagen opcional)</span>
+            <input
+              accept="image/*"
+              onChange={(event) => setTagIconFile(event.target.files?.[0] ?? null)}
+              type="file"
+            />
+          </label>
         </div>
         <button className="button button-primary" disabled={saving} type="submit">
           {saving ? 'Guardando…' : 'Crear etiqueta'}
@@ -2767,7 +2793,11 @@ function TagsPage() {
           <div className="tag-list">
             {tags.map((tag) => (
               <span className="tag-chip" key={tag.id} style={{ borderColor: tag.color }}>
-                <span className="tag-dot" style={{ background: tag.color }} />
+                {tag.icon_url ? (
+                  <img alt="" className="tag-icon" src={tag.icon_url} />
+                ) : (
+                  <span className="tag-dot" style={{ background: tag.color }} />
+                )}
                 <span>{tag.name}</span>
                 <button
                   aria-label={`Eliminar etiqueta ${tag.name}`}
@@ -2835,7 +2865,11 @@ function TagsPage() {
                       <td>
                         {tag ? (
                           <span className="tag-chip" style={{ borderColor: tag.color }}>
-                            <span className="tag-dot" style={{ background: tag.color }} />
+                            {tag.icon_url ? (
+                              <img alt="" className="tag-icon" src={tag.icon_url} />
+                            ) : (
+                              <span className="tag-dot" style={{ background: tag.color }} />
+                            )}
                             <span>{tag.name}</span>
                           </span>
                         ) : assignment.tag_id}
