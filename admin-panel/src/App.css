@@ -105,7 +105,7 @@
   border: 1px solid var(--border);
   border-radius: 11px;
   outline: none;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
   font: inherit;
 }
@@ -265,7 +265,7 @@
 }
 
 .nav-item-active .nav-short {
-  background: #fff;
+  background: var(--surface);
 }
 
 .sidebar-account {
@@ -380,10 +380,10 @@
   align-items: center;
   gap: 8px;
   padding: 8px 11px;
-  border: 1px solid #d5e9d8;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #f3fbf4;
-  color: #357942;
+  background: var(--green-soft);
+  color: var(--green);
   font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
@@ -431,18 +431,18 @@
   justify-content: space-between;
   gap: 20px;
   padding: 27px 31px;
-  border: 1px solid #e3d8f6;
+  border: 1px solid var(--border);
   border-radius: 22px;
   background:
     radial-gradient(circle at 87% 45%, #a482f22b 0, transparent 30%),
-    linear-gradient(115deg, #f8f5ff, #f5f1fc);
+    linear-gradient(115deg, var(--surface), var(--purple-soft));
 }
 
 .welcome-pill {
   display: inline-block;
   padding: 6px 9px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
   color: var(--purple);
   font-size: 9px;
   font-weight: 800;
@@ -469,9 +469,9 @@
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  border: 1px solid #ffffffb8;
+  border: 1px solid var(--border);
   border-radius: 28px;
-  background: #ffffff9e;
+  background: var(--surface);
   color: var(--purple);
   font-size: 27px;
   font-weight: 850;
@@ -523,9 +523,9 @@
   align-items: flex-start;
   gap: 11px;
   padding: 14px 16px;
-  border: 1px solid #dfd6f1;
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: #faf8fe;
+  background: var(--purple-soft);
 }
 
 .info-panel p {
@@ -625,7 +625,7 @@ th {
 
 td {
   padding: 13px 16px;
-  border-bottom: 1px solid #f0edf3;
+  border-bottom: 1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
 }
@@ -714,8 +714,8 @@ td strong {
 }
 
 .status-neutral {
-  background: #f0edf4;
-  color: #756d80;
+  background: var(--surface-soft);
+  color: var(--muted);
 }
 
 .compact-select {
@@ -746,9 +746,9 @@ td strong {
 }
 
 .success-banner {
-  border: 1px solid #d5e9d8;
-  background: #f3fbf4;
-  color: #357942;
+  border: 1px solid var(--border);
+  background: var(--green-soft);
+  color: var(--green);
 }
 
 .empty-state {
