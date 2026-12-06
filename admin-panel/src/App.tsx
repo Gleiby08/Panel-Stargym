@@ -408,11 +408,30 @@ function AdminShell({
   children: ReactNode;
 }) {
   const info = sectionInfo[section];
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <div className="admin-layout">
-      <aside className="sidebar">
-        <BrandMark />
+      {mobileMenuOpen && (
+        <button
+          aria-label="Cerrar menú"
+          className="sidebar-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          type="button"
+        />
+      )}
+      <aside className={`sidebar ${mobileMenuOpen ? 'sidebar-open' : ''}`}>
+        <div className="sidebar-header">
+          <BrandMark />
+          <button
+            aria-label="Cerrar menú"
+            className="sidebar-close-button"
+            onClick={() => setMobileMenuOpen(false)}
+            type="button"
+          >
+            ✕
+          </button>
+        </div>
         <p className="sidebar-label">ADMINISTRACIÓN</p>
         <nav className="sidebar-nav" aria-label="Secciones de administración">
           {navigation.map((item) => (
@@ -420,7 +439,10 @@ function AdminShell({
               aria-current={section === item.id ? 'page' : undefined}
               className={`nav-item ${section === item.id ? 'nav-item-active' : ''}`}
               key={item.id}
-              onClick={() => setSection(item.id)}
+              onClick={() => {
+                setSection(item.id);
+                setMobileMenuOpen(false);
+              }}
               type="button"
             >
               <span className="nav-short">{item.short}</span>
@@ -442,10 +464,23 @@ function AdminShell({
 
       <main className="admin-main">
         <header className="topbar">
-          <div>
-            <p className="eyebrow">STARGYM · PANEL ADMIN</p>
-            <h1>{info.title}</h1>
-            <p className="muted-copy">{info.description}</p>
+          <div className="topbar-left">
+            <button
+              aria-expanded={mobileMenuOpen}
+              aria-label="Abrir menú"
+              className="mobile-menu-button"
+              onClick={() => setMobileMenuOpen(true)}
+              type="button"
+            >
+              <span />
+              <span />
+              <span />
+            </button>
+            <div>
+              <p className="eyebrow">STARGYM · PANEL ADMIN</p>
+              <h1>{info.title}</h1>
+              <p className="muted-copy">{info.description}</p>
+            </div>
           </div>
           <div className="topbar-status"><span /> Backend conectado</div>
         </header>
